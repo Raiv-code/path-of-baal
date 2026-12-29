@@ -1,2 +1,0 @@
-# Files go out exactly as they are, so tests and updates compare the same bytes everywhere.
-* -text
