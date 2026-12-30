@@ -158,39 +158,6 @@ class StashStore:
         self.save()
         return "added", entry
 
-    def tab_counts(self, tab):
-        """{name: count} of the last scan of this stash tab."""
-        return {e["name"]: e["count"] for e in self.entries.values() if e.get("tab") == tab}
-
-    def by_hand(self, names):
-        """Ids of stackable items with these names that were added with Ctrl+C."""
-        names = set(names)
-        return [i for i, e in self.entries.items() if e["stackable"] and not e.get("tab") and e["name"] in names]
-
-    def replace_tab(self, tab, rows, drop=()):
-        """Swap everything the last scan of this tab found for rows [(name, count)]. One undo step."""
-        old = {e["name"]: e for e in self.entries.values() if e.get("tab") == tab}
-        gone = {e["id"] for e in old.values()} | set(drop)
-        first = max(self.entries, default=0) + 1
-        fresh = []
-        for name, count in rows:
-            if count <= 0:
-                continue
-            count = min(MAX_COUNT, int(count))
-            entry = {"id": first + len(fresh), "name": name, "base": name, "rarity": "Currency", "class": "",
-                     "group": KNOWN.get(name, "Other"), "count": count, "stack": count, "stackable": True,
-                     "identified": True, "corrupted": False, "special": "", "text": "", "tab": tab}
-            if name in old and "manual" in old[name]:  # the user's own price survives a rescan
-                entry["manual"] = old[name]["manual"]
-            fresh.append(entry)
-        self._remember(*gone, *(e["id"] for e in fresh))
-        for ident in gone:
-            self.entries.pop(ident, None)
-        self.entries.update((e["id"], e) for e in fresh)
-        self._last_text = None
-        self.save()
-        return len(fresh)
-
     def add_more(self, ident, amount):
         self.set_count(ident, self.entries[ident]["count"] + amount)
 

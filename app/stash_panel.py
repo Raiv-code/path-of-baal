@@ -9,9 +9,9 @@ from tkinter import ttk
 
 from . import icons, ninja, winapi
 from . import theme as t
+from .live_prices import LivePrices
 from .stash_store import StashStore, price_of, read_item, summarise
 from .stash_view import StashView
-from .tab_review import TabReview
 from .widgets import DarkScrollbar
 
 POLL_MS = 60
@@ -123,7 +123,7 @@ class StashPanel(tk.Frame):
         self.book = ninja.PriceBook()
         self.store = None
         self.scanner = None
-        self.review = None
+        self.live = None
         self.closed = threading.Event()
         self.loading = False
         self.problem = ""
@@ -132,6 +132,7 @@ class StashPanel(tk.Frame):
         self._build()
         self._render()
         self._start_league()
+        self._set_live(ctx.config.get("live_prices") is True)
         self._tick()
 
     # ------------------------------------------------------------ layout
@@ -172,6 +173,14 @@ class StashPanel(tk.Frame):
         self.hint = self._label(top, fg=t.MUTED)
         for label in (self.sub, self.hint):
             self._wrap(label)
+
+        row = tk.Frame(top, bg=t.PANEL)
+        row.pack(side="bottom", fill="x", pady=(4, 0))
+        self.live_button = self._button(row, "", self.toggle_live)
+        self.live_button.pack(side="right")
+        self.live_note = self._label(row, fg=t.MUTED)
+        self.live_note.pack(side="left", fill="x", expand=True)
+        self._wrap(self.live_note)
 
         self.card = tk.Frame(self, bg=t.RAISED, padx=10, pady=2)
         self.card.pack(fill="x", pady=(1, 0))
@@ -349,7 +358,9 @@ class StashPanel(tk.Frame):
         else:
             self._say("Nothing scanned yet." if not self.store.entries else "Your last scan is still here.")
         self._render()
-        if self.store.entries:
+        if self.live:
+            self.live.use(self.book)
+        if self.store.entries or self.live:
             self.load_prices()
 
     def load_prices(self, force=False):
@@ -373,50 +384,41 @@ class StashPanel(tk.Frame):
         self.problem = problem
         if book is not None:
             self.book = book
+            if self.live:
+                self.live.use(book)
         self._render()
 
     def _post(self, fn):
         if not self.closed.is_set():
             self.ctx.post(lambda: None if self.closed.is_set() else fn())
 
-    # ------------------------------------------------------------ whole tab from a picture
+    # ------------------------------------------------------------ prices on the stash in the game
 
-    def tab_captured(self, picture):
-        """Saves the left half, where the stash is, so the rest of your screen stays out of it."""
-        picture = picture.crop(0, 0, picture.width // 2, picture.height)
-        path = self.data_dir / "captures" / time.strftime("tab-%Y%m%d-%H%M%S.png")
-        self._say("Saving the picture…")
+    def toggle_live(self):
+        self._set_live(not self.live)
+        self.ctx.config.set("live_prices", bool(self.live))
 
-        def work():
-            try:
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_bytes(picture.png())
-                text, colour = "Picture saved as %s. This tab can't be read yet: its layout still has to be added." \
-                    % path.name, t.GOOD
-            except OSError:
-                text, colour = "Couldn't save the picture.", t.BAD
-            self._post(lambda: self._say(text, colour))
-        threading.Thread(target=work, daemon=True, name="stash-picture").start()
-
-    def review_tab(self, tab, readings):
-        """Let the user check what was read, then save it as the new content of this tab."""
-        if not self.store:
-            return self._say("Wait until the league is found, then try again.", t.BAD)
-        self._end_review()
-        hand = self.store.by_hand(r.name for r in readings)
-
-        def save(rows, remove_by_hand):
-            self._end_review()
-            if self._change(lambda: self.store.replace_tab(tab, rows, hand if remove_by_hand else ())):
-                self._say("%s tab saved." % tab, t.GOOD)
+    def _set_live(self, on):
+        if self.live:
+            self.live.close()
+            self.live = None
+        if on:
+            self.live = LivePrices(self, self.ctx, self._live_state)
+            self.live.use(self.book)
             self.load_prices()
-        self.review = TabReview(self, tab, readings, self.store.tab_counts(tab), len(hand), save, self._end_review)
-        self.review.place(x=0, y=0, relwidth=1, relheight=1)
+        self._live_state("wait")
 
-    def _end_review(self):
-        if self.review:
-            self.review.destroy()
-            self.review = None
+    def _live_state(self, state):
+        """state: what LivePrices sees: "wait", a tab's title, or "problem: ..."."""
+        on = bool(self.live)
+        self.live_button.configure(text="Prices in game: on" if on else "Prices in game: off",
+                                   bg=t.GOOD if on else t.RAISED, fg=t.BG if on else t.TEXT,
+                                   activebackground=t.GOOD if on else t.BORDER, activeforeground=t.BG if on else t.TEXT)
+        problem = state.startswith("problem: ")
+        text = "Shows what one of each item is worth, right on your stash in the game." if not on else \
+            state[9:] if problem else "Open a currency, essence or other special stash tab in the game." if state == "wait" else \
+            "Showing prices on your %s tab." % state
+        self.live_note.configure(text=text, fg=t.BAD if problem and on else t.MUTED)
 
     # ------------------------------------------------------------ scanning
 
@@ -718,7 +720,7 @@ class StashPanel(tk.Frame):
         if self.closed.is_set():
             return
         old = self.book.oldest
-        wanted = self.store and (self.scanner or self.store.entries and self.winfo_viewable())
+        wanted = self.store and (self.scanner or self.live or self.store.entries and self.winfo_viewable())
         if wanted and (self.book.missing or old and time.time() - old > ninja.MAX_AGE) \
                 and time.time() >= self.client.retry_at:
             self.load_prices()
@@ -730,6 +732,9 @@ class StashPanel(tk.Frame):
             return
         self.closed.set()
         self.scanner = None
+        if self.live:
+            self.live.close()
+            self.live = None
         for timer in self._timers.values():
             self.after_cancel(timer)
         self.destroy()

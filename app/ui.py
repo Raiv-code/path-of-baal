@@ -8,7 +8,7 @@ import traceback
 from pathlib import Path
 from tkinter import filedialog
 
-from . import capture, icons, update
+from . import icons, update
 from . import theme as t
 from .frame import Frame
 from . import winapi
@@ -84,7 +84,7 @@ class App:
                 on_error=lambda message: self.post(lambda: self._hotkey_error(message)),
                 on_copying=self._set_copying,
                 on_show=lambda: self.post(self.show),
-                on_scan=lambda: self.post(self.scan_tab),
+                on_scan=lambda: self.post(self.toggle_live),
                 instance=instance)
             self.hotkeys.start()
         self.tray = None
@@ -140,19 +140,11 @@ class App:
             except Exception:
                 self._callback_error()
 
-    def scan_tab(self):
-        """Take a picture of the open stash tab and hand it to the Stash tab."""
-        try:
-            picture = capture.game_picture(winapi.top_hwnd(self.root))
-        except capture.CaptureError as exc:
-            self.set_status(str(exc), error=True)
-            return self.show()
-        self.show_tab("stash")
-        self.show()
-        self.set_status("")
+    def toggle_live(self):
+        """The prices on the stash in the game, on or off. The overlay itself stays as it is."""
         panel = self.panels.get("stash")
         if panel:
-            panel.tab_captured(picture)
+            panel.toggle_live()
 
     # ------------------------------------------------------------ updates
 
@@ -383,7 +375,7 @@ class App:
         rows = [("league", "League", "Empty uses the current league"),
                 ("hotkey_price", "Price check key", "For example ctrl+d"),
                 ("hotkey_guide", "Guide key", "Shows or hides the guide"),
-                ("hotkey_scan", "Stash tab key", "Takes a picture of the open stash tab"),
+                ("hotkey_scan", "Stash prices key", "Turns the prices on your stash in the game on or off"),
                 ("client_log", "Game log (Client.txt)", "Empty finds it automatically")]
         box = tk.Frame(frame, bg=t.BG)
         box.pack(fill="both", expand=True, padx=12, pady=8)
