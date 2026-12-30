@@ -36,7 +36,8 @@ def build(source):
             for box in [*slots, *([craft] if craft else [])]:
                 box[0], box[1] = round(box[0] - left, 1), round(box[1] - top, 1)
             made.append({"title": page, "width": max(s[0] + s[2] for s in slots), "height": max(s[1] + s[3] for s in slots),
-                         "slots": slots, "craft": craft})
+                         "slots": slots, "craft": craft,
+                         "at": [round(left, 1), round(top, 1)]})      # the first slot's centre in a 1440 pixels high game
         tabs.append({"id": ident, "title": title, "colour": colour, "pages": made})
     return tabs
 
