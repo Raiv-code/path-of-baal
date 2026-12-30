@@ -24,6 +24,8 @@ Colours/fonts come from app/theme.py.
 Panels must work at 420x640 and when resized, and must be constructible in tests with a fake ctx.
 
 ## Stash: app/stash_panel.py, app/stash_store.py, app/ninja.py, tests/test_stash.py
+- Prices on the stash in the game: stash_watch.py finds the open tab by the frames of its slots, live_prices.py watches the
+  screen on its own thread and draws the labels, capture.py takes the pictures. Tests in tests/test_live.py.
 - stash_panel.StashPanel(parent, ctx): tk.Frame with `close()`. Third tab; `ctx.show_tab("stash")`.
 - stash_view.StashView draws the in-game tabs. `arrange(entries)` puts every entry in exactly one tab. The list (`panel.tree`) holds the selection, the tabs only show it.
 - stash_tabs.json and item_sizes.json are made by tools/build_stash_tabs.py.
