@@ -19,7 +19,7 @@ elsewhere, make a shortcut to it. With Python 3.12+ installed, `python main.py` 
 | --- | --- |
 | Ctrl+D | Price check the item under the cursor |
 | Ctrl+G | Show or hide the guide |
-| Ctrl+Shift+S | Take a picture of the open stash tab (reading it isn't built yet) |
+| Ctrl+Shift+S | Turn the prices on your stash in the game on or off |
 | Esc | Hide the overlay (when it has focus) |
 
 - Drag the top bar to move, the bottom right corner to resize. Keys, league, log path and opacity are in Settings.
@@ -30,6 +30,12 @@ elsewhere, make a shortcut to it. With Python 3.12+ installed, `python main.py` 
 - `python main.py --demo` opens it without the game or hotkeys.
 
 The **Stash** tab adds up what your items are worth. It only collects items you copy yourself with Ctrl+C. It is laid out like the game's stash tabs: hover a slot to see what one is worth and what the whole stack is worth, in exalted and divine; click it to change the amount or set your own price. **List** shows everything in one list, most valuable first.
+
+**Prices in game** (a button in the Stash tab, or Ctrl+Shift+S) writes what one of each item is worth right onto the open stash
+tab in the game: currency, essence, fragments, augment, breach, delirium, ritual, abyss and expedition tabs. Grey is under 0.02
+divine, white under 0.2, yellow under 1, orange from 1 divine; the most valuable one is green. It only looks at the screen: it
+presses nothing in the game, and no picture is saved or sent anywhere. The slots that take any item get no price. The prices
+don't show up in screenshots, recordings or streams. It needs Windows 10 version 2004 or newer to work best.
 
 The **Craft** tab plans an item: pick a base, where you are in the game and the stats you want, then tick off the steps.
 
@@ -50,7 +56,7 @@ Changes to `main.py` and `app` work without rebuilding the exe. After changing `
 overlay and run `python tools/build_exe.py` with MSYS2's UCRT64 Python and gcc. To take the runtime
 from a newer, unpacked set of MSYS2 packages, run it with that folder's Python: `python tools/build_exe.py <its ucrt64 folder> <ucrt64 folder with gcc>`.
 
-Stash slot positions come from [poe2pricer](https://github.com/saxe78/poe2pricer) (MIT, licence in `app/licenses`).
+Stash slot positions and the idea of prices on the stash come from [poe2pricer](https://github.com/saxe78/poe2pricer) (MIT, licence in `app/licenses`).
 
 ## Making a new version
 
