@@ -8,6 +8,7 @@ import tkinter as tk
 import unittest
 import urllib.error
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from app import ninja, stash_panel  # noqa: E402
@@ -233,12 +234,16 @@ class FakeClipboard:
         return text
 
 
+class Settings(dict):
+    set = dict.__setitem__
+
+
 class Ctx:
     copying, copy_seq = False, None
 
     def __init__(self, root=None):
         self.root, self.checked, self.status = root, [], ""
-        self.config = {"league": "L"}
+        self.config = Settings(league="L")
         self.check_price = self.checked.append
 
     def set_status(self, text, error=False):
@@ -326,6 +331,28 @@ class Panel(unittest.TestCase):
         panel = stash_panel.StashPanel(self.root, self.ctx, FakeClient(), self.clip, self.folder.name)
         panel.pack(fill="both", expand=True)
         return panel
+
+    def test_prices_in_game_button(self):
+        made = []
+
+        class Live:
+            def __init__(self, parent, ctx, on_state):
+                self.books, self.closed, self.tell = [], False, on_state
+                made.append(self)
+
+            def use(self, book):
+                self.books.append(book)
+
+            def close(self):
+                self.closed = True
+        with mock.patch.object(stash_panel, "LivePrices", Live):
+            self.panel.toggle_live()
+            self.assertIs(self.ctx.config.get("live_prices"), True)
+            self.assertIs(made[0].books[-1], self.panel.book)
+            made[0].tell("Currency")
+            self.assertIn("Currency tab", self.panel.live_note.cget("text"))
+            self.panel.toggle_live()
+            self.assertEqual((made[0].closed, self.panel.live, self.ctx.config.get("live_prices")), (True, None, False))
 
     def copy(self, text):
         self.clip.copy(text)

@@ -427,17 +427,12 @@ class Window(unittest.TestCase):
         self.assertIsNot(app.panels["price"], old_price)
         self.assertIs(app.panels["guide"], old_guide)
 
-    def test_scan_tab(self):
-        from app import capture
-        app = self.app()
-        got = []
-        app.panels["stash"].tab_captured = got.append
-        with mock.patch.object(capture, "game_picture", return_value="picture"):
-            app.scan_tab()
-        self.assertEqual((app.current, got), ("stash", ["picture"]))
-        with mock.patch.object(capture, "game_picture", side_effect=capture.CaptureError("Not running.")):
-            app.scan_tab()
-        self.assertEqual((app.status.cget("text"), len(got)), ("Not running.", 1))
+    def test_stash_prices_key(self):
+        app, pressed = self.app(), []
+        app.panels["stash"].toggle_live = lambda: pressed.append(app.visible())
+        before = app.visible(), app.current
+        app.toggle_live()
+        self.assertEqual((len(pressed), (app.visible(), app.current)), (1, before), "the overlay stays as it was")
 
     def test_same_key_twice_is_refused(self):
         app = self.app()
