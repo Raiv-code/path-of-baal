@@ -25,13 +25,15 @@ jobs:
           python -c "import sys; print(sys.version); sys.exit(sys.version_info < (3, 12))"
       - name: Tests
         run: |
-          for name in items exchange stash tabs update; do
+          for name in items exchange stash tabs update live.Finding live.Labels live.Watching; do
             python -m unittest "tests.test_$name" || exit 1
           done
       - name: Pack
-        run: python tools/make_zip.py PathOfBaal.zip "1.1.$GITHUB_RUN_NUMBER" "$GITHUB_REPOSITORY"
+        run: |
+          echo "VERSION=1.2.$((GITHUB_RUN_NUMBER - 2))" >> "$GITHUB_ENV"   # build 2 was 1.2.0
+          python tools/make_zip.py PathOfBaal.zip "1.2.$((GITHUB_RUN_NUMBER - 2))" "$GITHUB_REPOSITORY"
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: gh release create "v1.1.$GITHUB_RUN_NUMBER" PathOfBaal.zip --target "$GITHUB_SHA" --title "Path of Ba'al 1.1.$GITHUB_RUN_NUMBER" --generate-notes
+        run: gh release create "v$VERSION" PathOfBaal.zip --target "$GITHUB_SHA" --title "Path of Ba'al $VERSION" --generate-notes
