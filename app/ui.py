@@ -14,8 +14,9 @@ from .frame import Frame
 from . import winapi
 
 PANELS = {"price": ("app.price_panel", "PricePanel"), "guide": ("app.guide_panel", "GuidePanel"),
-          "stash": ("app.stash_panel", "StashPanel"), "craft": ("app.craft_panel", "CraftPanel")}
-TITLES = {"price": "Price", "guide": "Guide", "stash": "Stash", "craft": "Craft", "settings": "Settings"}
+          "stash": ("app.stash_panel", "StashPanel"), "craft": ("app.craft_panel", "CraftPanel"),
+          "farm": ("app.farm_panel", "FarmPanel")}
+TITLES = {"price": "Price", "guide": "Guide", "stash": "Stash", "craft": "Craft", "farm": "Farm", "settings": "Settings"}
 
 
 def load_panel(name, parent, ctx):
@@ -328,6 +329,15 @@ class App:
         return {name: self.config.get("hotkey_" + name) for name in ("price", "guide", "scan")}
 
     # -- layout
+    def _fit_bar(self, room):
+        """Smaller buttons when the window is too narrow for all of them."""
+        buttons = [b for b in self._bar.winfo_children() if isinstance(b, tk.Button)]
+        for font, pad in ((t.FONT, 6), (t.FONT, 3), (t.FONT_SMALL, 3), (t.FONT_SMALL, 1), (("Segoe UI", 8), 0)):
+            for b in buttons:
+                b.configure(font=font, padx=int(pad * self._scale))
+            if sum(b.winfo_reqwidth() for b in buttons) <= room:
+                break
+
     def _build(self):
         shell, reach = self.frame.inside, self.frame.reach
         bar = tk.Frame(shell, bg=t.PANEL)
@@ -348,6 +358,7 @@ class App:
                 handle.bind("<B1-Motion>", self._drag_move)
                 handle.bind("<ButtonRelease-1>", self._drag_end)
         self._bar = bar
+        bar.bind("<Configure>", lambda e: self._fit_bar(e.width - 2 * reach))
 
         foot = tk.Frame(shell, bg=t.PANEL)
         foot.pack(side="bottom", fill="x")
