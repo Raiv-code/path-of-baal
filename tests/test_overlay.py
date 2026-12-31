@@ -479,7 +479,7 @@ class Window(unittest.TestCase):
                 raise ModuleNotFoundError("app.stash_panel")
             return StubPanel(parent, ctx)
         app = self.app(panel_loader=loader)
-        self.assertEqual(set(app.panels), {"price", "guide", "craft"})
+        self.assertEqual(set(app.panels), {"price", "guide", "craft", "farm"})
         self.assertIn("Stash tab could not load", app.frames["stash"].winfo_children()[0].cget("text"))
 
     def test_close_and_demo(self):

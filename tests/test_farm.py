@@ -1,0 +1,155 @@
+"""The Farm tab: the trees and points in farm_breach.json, and the panel."""
+import gc
+import sys
+import tempfile
+import tkinter as tk
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from app import farm_panel  # noqa: E402
+from app.config import Config  # noqa: E402
+
+PRICES = {"Divine Orb": 350.0, "Breachstone": 330.0, "Breach Splinter": 0.8, "Tul's Catalyst": 5.0, "Refined Tul's Catalyst": 90.0}
+
+
+def neighbours(tree):
+    near = {i: set() for i in range(len(tree["nodes"]))}
+    for a, b in tree["links"]:
+        near[a].add(b)
+        near[b].add(a)
+    return near
+
+
+class Data(unittest.TestCase):
+    def connected(self, tree, order):
+        near, taken = neighbours(tree), {0}
+        for h in order:
+            if h in taken or not near[h] & taken:
+                return False
+            taken.add(h)
+        return True
+
+    def test_every_plan_can_be_taken_in_its_order(self):
+        for name, womb in farm_panel.data()["wombs"].items():
+            for goal in womb["goals"]:
+                for points, order in goal["plans"].items():
+                    self.assertTrue(0 < len(order) <= int(points), (name, goal["id"], points))
+                    self.assertTrue(self.connected(womb, order), (name, goal["id"], points))
+                self.assertEqual(max(map(int, goal["plans"])), womb["most"])
+
+    def test_plans_never_block_what_they_farm(self):
+        womb = farm_panel.data()["wombs"]["currency"]
+        for goal, words in (("divine", "Never grows Divine"), ("annulment", "Never grows Orbs of Annulment"), ("jeweller", "Never grows Perfect Jeweller"),
+                            ("divine", "Grows only catalysts"), ("exalted", "turns into gold")):
+            plans = next(g for g in womb["goals"] if g["id"] == goal)["plans"].values()
+            self.assertFalse([h for plan in plans for h in plan if words in womb["nodes"][h][1]], (goal, words))
+
+    def test_picks_exist(self):
+        for womb in farm_panel.data()["wombs"].values():
+            choices = {n[0]: [o[0] for o in n[5]] for n in womb["nodes"]}
+            for goal in womb["goals"]:
+                for point, pick in goal["picks"].items():
+                    self.assertIn(pick, choices[point])
+
+    def test_atlas(self):
+        tree = farm_panel.data()["atlas"]
+        for plan in tree["orders"].values():
+            self.assertEqual(sorted(plan["order"]), list(range(1, len(tree["nodes"]))))
+            self.assertTrue(self.connected(tree, plan["order"]))
+            self.assertIn(plan["fruit"], [o[0] for n in tree["nodes"] if n[0] == "Breeding Program" for o in n[5]])
+
+
+class Picks(unittest.TestCase):
+    NODE = ["X", "Blocks one kind", 0, 0, 1, [["Tul's Catalysts", ""], ["Esh's Catalysts", ""]]]
+
+    def test_cheapest_catalyst(self):
+        prices = {"Tul's Catalyst": 5, "Esh's Catalyst": 9, "Refined Tul's Catalyst": 90}
+        self.assertIn("Tul's", farm_panel.pick_text(self.NODE, {"id": "catalysts", "picks": {}}, prices.get))
+        self.assertIn("Esh's", farm_panel.pick_text(self.NODE, {"id": "refined", "picks": {}}, prices.get))
+        self.assertEqual(farm_panel.pick_text(self.NODE, {"id": "catalysts", "picks": {}}, {}.get), "Pick the cheapest one")
+
+    def test_plan_for_points(self):
+        goal = {"plans": {"5": [1], "7": [2]}}
+        self.assertEqual([farm_panel.points_for(goal, n) for n in (3, 5, 6, 9)], [[1], [1], [1], [2]])
+
+
+class Context:
+    def __init__(self, path):
+        self.config, self.queue = Config(path), []
+
+    def post(self, fn):
+        self.queue.append(fn)
+
+
+class Panel(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        gc.collect()
+        self.addCleanup(gc.collect)
+        self.root = tk.Tk()
+        self.root.geometry("420x640+0+0")
+        self.addCleanup(self.root.destroy)
+        self.ctx = Context(Path(folder.name) / "settings.json")
+        self.panel = self.made()
+
+    def made(self):
+        panel = farm_panel.FarmPanel(self.root, self.ctx, lambda: PRICES.get)
+        panel.pack(fill="both", expand=True)
+        self.root.update()
+        self.addCleanup(lambda: panel.close())
+        return panel
+
+    def told(self):
+        return self.panel.text.get("1.0", "end")
+
+    def test_every_page(self):
+        self.panel._priced(PRICES.get)
+        for page in ("genesis", "atlas"):
+            self.panel.set_page(page)
+            for womb in self.panel.wombs:
+                self.panel.set_womb(womb)
+                self.assertGreater(len(self.told()), 100, (page, womb))
+        self.panel.set_page("genesis")
+        for womb, tree in self.panel.data["wombs"].items():
+            self.panel.set_womb(womb)
+            for goal in tree["goals"]:
+                self.panel.set_goal(goal["id"])
+                self.assertEqual(self.panel.goal["id"], goal["id"])
+
+    def test_choices_are_kept(self):
+        self.panel.set_womb("belts")
+        self.panel.set_goal("minion")
+        self.panel.add_points(-4)
+        again = self.made()
+        self.assertEqual((again.womb, again.goal["id"], again.points), ("belts", "minion", 6))
+        for _ in range(30):
+            again.add_points(1)
+        self.assertEqual(again.points, again.data["wombs"]["belts"]["most"])
+
+    def test_too_few_points_and_broken_settings(self):
+        self.panel.set_womb("amulets")
+        self.panel.set_goal("armour")
+        for _ in range(12):
+            self.panel.add_points(-1)
+        self.assertIn("needs at least 7 points. You have 3", self.told())
+        for broken in (5, {"womb": 3, "points": 4, "goals": []}, {"womb": "rings", "points": {"rings": "x"}, "goals": {"rings": 9}}):
+            self.ctx.config.set("farm", broken)
+            self.assertGreater(self.made().points, 0)
+
+    def test_breachstone(self):
+        self.panel._priced(PRICES.get)
+        self.panel.set_womb("breachstone")
+        self.assertIn("Growing them makes 90 ex more", self.told())
+        self.panel._priced({**PRICES, "Breachstone": 100.0}.get)
+        self.assertIn("Sell the splinters", self.told())
+
+    def test_point_at_the_map(self):
+        x, y, h = self.panel.map.spots[3]
+        self.panel.map._point_at(type("E", (), {"x": x, "y": y}))
+        self.assertTrue(self.panel.map.told.cget("text").startswith(self.panel.map.tree["nodes"][h][0]))
+
+
+if __name__ == "__main__":
+    unittest.main()
