@@ -206,5 +206,51 @@ class HandWritten(unittest.TestCase):
                 parse(text)
 
 
+TABLET = """Item Class: Tablet
+Rarity: Magic
+Challenger's Breach Tablet of the Invasion
+--------
+Item Level: 66
+--------
+{ Implicit Modifier }
+Adds an Otherworldy Breach to a Map
+10 uses remaining
+--------
+{ Prefix Modifier "Challenger's" (Tier: 1) }
+Monsters have 14(10-15)% increased Effectiveness
+{ Suffix Modifier "of the Invasion" (Tier: 1) }
+Unstable Breaches in Map spawn 2(1-2) additional Rare Monsters when Stabilised
+--------
+Can be used in a personal Map Device to add modifiers to a Map."""
+
+
+class Counted(unittest.TestCase):
+    """Trade words these for one only."""
+
+    def test_tablet(self):
+        item = parse(TABLET)
+        self.assertEqual([m.searchable for m in item.mods], [True] * 3)
+        uses, _effect, rares = item.mods
+        self.assertTrue(uses.uses_left)
+        self.assertEqual((uses.default_min(), rares.default_min()), (10, 2))
+        self.assertEqual(rares.stat_ids, INDEX.match("Unstable Breaches in Map spawn an additional Rare Monster when Stabilised", "explicit").stat_ids)
+
+    def test_more_than_one(self):
+        for text, value in (("Breach Hives in Map have 3 additional waves of Hiveborn Monsters", 3),
+                            ("Unstable Breaches in Map take 120 additional seconds to collapse after timer is filled", 120),
+                            ("Expeditions contain 2 buried Strongboxes in Map", 2), ("Map contains 2 additional Shrines", 2),
+                            ("Ritual Altars in Map allow rerolling Favours 2 additional times", 2)):
+            mod = INDEX.match(text, "explicit", "Tablet")
+            self.assertEqual((mod.searchable, mod.value), (True, value), text)
+
+    def test_mod_name_is_not_its_kind(self):
+        text = TABLET.replace("of the Invasion", "of Runes").replace("Unstable Breaches in Map spawn 2(1-2) additional Rare Monsters when Stabilised",
+                                                                      "Map contains 16(15-25)% increased number of Runic Monster Markers")
+        self.assertEqual([m.kind for m in parse(text).mods], ["implicit", "explicit", "explicit"])
+
+    def test_other_wordings_stay_apart(self):
+        self.assertFalse(INDEX.match("Unstable Breaches in Map eat 2 additional Rare Monsters", "explicit").searchable)
+
+
 if __name__ == "__main__":
     unittest.main()

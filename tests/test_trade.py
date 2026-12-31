@@ -16,7 +16,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from app import exchange, ninja, price_panel, trade  # noqa: E402
-from tests.test_items import API_ITEMS, INDEX, clipboard, load, parse  # noqa: E402
+from tests.test_items import API_ITEMS, INDEX, TABLET, clipboard, load, parse  # noqa: E402
 
 RAW = json.loads((ROOT / "tests/fixtures/api_items.json").read_text("utf-8"))
 
@@ -148,6 +148,15 @@ class Queries(unittest.TestCase):
         self.assertEqual(query["filters"]["type_filters"]["filters"]["category"], {"option": "weapon.bow"})
         self.assertEqual((query["stats"][0]["type"], query["stats"][0]["value"]), ("count", {"min": 2}))
         self.assertEqual(trade.build_query(item, chosen)["query"]["stats"][0]["type"], "and")
+
+    def test_tablet_uses_are_always_needed(self):
+        item = parse(TABLET)
+        chosen = [(m, m.default_min()) for m in item.mods]
+        some = trade.build_query(item, chosen, 1)["query"]
+        self.assertEqual(some["type"], "Breach Tablet")
+        count, always = some["stats"]
+        self.assertEqual((count["type"], count["value"], len(count["filters"])), ("count", {"min": 1}, 2))
+        self.assertEqual((always["type"], always["filters"][0]["value"]), ("and", {"min": 10}))
 
     def test_inverted_minimum_becomes_a_maximum(self):
         mod = INDEX.match("30% reduced Attack Speed", "explicit", "Bows")
