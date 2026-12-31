@@ -1,0 +1,383 @@
+"""Rebuilds app/farm_breach.json: the Genesis Tree and the Breach atlas tree, and the best points for each thing to farm.
+Usage: python tools/build_farm.py BrequelTree.min.json Atlas.min.json
+Both come from https://repoe-fork.github.io/poe2/passive_skill_trees/ (the game's own data; Brequel is its name for the Genesis Tree).
+
+The game doesn't say how likely each drop is, so a plan is the set of points with the highest score: how much the points
+multiply what you farm. The factors in GOALS that aren't in the game's texts (what a guaranteed modifier is worth) are estimates.
+"""
+import json
+import math
+import re
+import sys
+from collections import defaultdict
+from multiprocessing import Pool
+from pathlib import Path
+
+OUT = Path(__file__).resolve().parent.parent / "app/farm_breach.json"
+WOMBS = {"currency": ("Currency", "Lavish Wombgift", 22), "amulets": ("Amulets", "Ornate Wombgift", 22),
+         "rings": ("Rings", "Signet Wombgift", 12), "belts": ("Belts", "Banded Wombgift", 12)}      # title, wombgift, most points
+BEAM = 14
+
+# ---------------------------------------------------------------- what a point does, in words
+
+WORDS = [
+    (r"additional_item_chance_%", "{}% chance to grow one more item"), (r"convert_items_to_gold", "Everything you grow turns into gold"),
+    (r"5_additional_items_same_type_chance_%", "{}% chance to grow 5 more of the same item"),
+    (r"desecration_chance_%", "{}% chance to grow an Altered Collarbone"), (r"essence_chance_%", "{}% chance to grow an Essence of the Breach"),
+    (r"breachlord_sac_chance_%", "0.3% chance to grow a Breachlord Sac"), (r"breach_splinters_chance_%", "{}% chance to grow Breach Splinters"),
+    (r"16_to_24_additional_splinters_chance_%", "{}% chance for 16 to 24 more splinters"),
+    (r"special_catalyst_chance_%", "{}% chance for a catalyst to be a Refined one, for jewels"), (r"only_catalysts", "Grows only catalysts"),
+    (r"catalyst_chance_%", "{}% chance to grow a catalyst"), (r"additional_catalyst_same_type_chance_%", "{}% chance to grow the same catalyst again"),
+    (r"additional_catalyst_different_type_chance_%", "{}% chance to grow another kind of catalyst too"), (r"additional_jewel_.*", ""),
+    (r"consume_no_resource_chance_%", "{}% chance to use no Hiveblood"), (r"resource_cost_\+%", "Uses {}% Hiveblood"),
+    (r"2_additional_quality_currency_same_type_chance_%", "Quality currency always comes twice"),
+    (r"additional_exalted_orb_chance_%", "Exalted Orbs always come twice"), (r"additional_regal_orb_chance_%", "Regal Orbs always come twice"),
+    (r"additional_alchemy_orb_chance_%", "Orbs of Alchemy always come twice"), (r"10_additional_exalted_orb_chance_%", "{}% chance for 10 more Exalted Orbs"),
+    (r"3_to_7_additional_chaos_or_vaal_chance_%", "{}% chance for 3 to 7 more Chaos or Vaal Orbs"),
+    (r"orb_of_anunulment_chance_\+%", "{}% more likely to grow Orbs of Annulment"),
+    (r"display_birthed_items_always_greater_or_perfect", "One kind of orb is always Greater or Perfect"),
+    (r"disable_base_(\w+)_orb", "Orbs of [1] are always Greater or Perfect"), (r"(lament|portent|absent)_amulet_chance_\+%", "{}% more likely to be a [1] Amulet"),
+    (r"(\w+)_chance_\+%", "{}% more likely to grow [1]"), (r"reservation_amulet_chance_%", "{}% chance for a Lament, Portent or Absent Amulet"),
+    (r"breach_ring_additional_quality", "5% chance for a Breach Ring to be a Refined one"),
+    (r"biostatic_ring_chance_%|(\w+_(?:amulet|ring|belt))_chance_%", "{}% chance to be a [1]"),
+    (r"minimum_modifier_level[a-c]?", "Modifiers are at least level {}"), (r"minimum_(\w+?)_modifier_level[a-c]?", "[1] modifiers are at least level {}"),
+    (r"modifier_value_lucky_rolls_\+", "Rolls values {} more times and keeps the best"),
+    (r"(\w+)_modifier_value_lucky_rolls_\+", "Rolls [1] values {} more times and keeps the best"),
+    (r"(\w+)_modifier_values_always_max", "[1] values are always the highest"), (r"guarantee_open_(\w+)", "Always has a free [1]"),
+    (r"guarantee_two_(\w+)_modifiers", "Always has two [1] modifiers"), (r"guarantee_x_(\w+)_modifiers?", "Always has a [1] modifier"),
+    (r"guarantee_(\w+)_modifier", "Always has a [1] modifier"), (r"enable_(\w+)_modifiers", "Can roll extra [1] modifiers"),
+    (r"no_(\w+)_modifiers", "Never has [1] modifiers"), (r"no_(\w+)", "Never grows [1]"), (r".*crafted.*_%.*", "{}% chance to have this crafted modifier"),
+    (r"display_cannot_have_modifiers_of_type", "Blocks one kind of modifier"), (r"display_item_cannot_be_base_type", "Blocks one kind"),
+    (r"display_has_modifier_of_type", "Always has the modifier you pick"), (r"display_empty_modifier", "Always has a free prefix or suffix"),
+    (r"display_base_type_chance_%", "{}% chance for the base you pick")]
+SPELL = {"gem cutters prisms": "Gemcutter's Prisms", "jewellers orb": "Jeweller's Orbs", "perfect jewellers orbs": "Perfect Jeweller's Orbs",
+         "orb of transmutation": "Orbs of Transmutation", "orb of augmentation": "Orbs of Augmentation", "orb of alchemy": "Orbs of Alchemy",
+         "regal orb": "Regal Orbs", "exalted orb": "Exalted Orbs", "divine orb": "Divine Orbs", "chaos orb": "Chaos Orbs", "vaal orb": "Vaal Orbs",
+         "chance orbs": "Orbs of Chance", "quality currency": "quality currency", "resource": "life or mana", "defence": "armour, evasion or energy shield",
+         "speed catalysts": "Skittering Catalysts", "attack catalysts": "Reaver Catalysts", "caster catalysts": "Sibilant Catalysts",
+         "minion catalysts": "Necrotic Catalysts", "fire catalysts": "Xoph's Catalysts", "cold catalysts": "Tul's Catalysts",
+         "lightning catalysts": "Esh's Catalysts", "physical catalysts": "Uul-Netol's Catalysts", "chaos catalysts": "Chayula's Catalysts",
+         "life catalysts": "Flesh Catalysts", "mana catalysts": "Neural Catalysts", "attribute catalysts": "Adaptive Catalysts",
+         "defences catalysts": "Carapace Catalysts", "caster crit": "caster critical"}
+TITLED = r"orbs?\b|amulets?\b|rings?\b|belts?\b|transmutation|augmentation|lament|portent|absent"
+
+
+def words(stats):
+    if "guarantee_two_minion_modifiers" in stats or "guarantee_two_caster_modifiers" in stats:
+        stats = {k: v for k, v in stats.items() if "_x_" not in k}
+    if stats.get("no_divine_orbs") or stats.get("no_orbs_of_annulment"):
+        return "Never grows " + " or ".join(sorted("Orbs of " + k[11:].title() if k.startswith("no_orbs_of_") else k[3:].replace("_", " ").title() for k in stats))
+    told = []
+    for key, value in stats.items():
+        for pattern, text in WORDS:
+            found = re.fullmatch(pattern, key)
+            if found:
+                what = (found[1] if found.groups() and found[1] else "biostatic_ring").replace("_", " ")
+                what = SPELL.get(what, what.title() if re.search(TITLED, what) else what)
+                text = text.replace("{}", str(value) if "Uses" not in text else str(-value) + "% less").replace("less%", "less")
+                text = text.replace("[1]", what).replace("a armour", "an armour").replace("a att", "an att").replace("a int", "an int").replace("a ev", "an ev").replace("a en", "an en")
+                text = re.sub(r"\ba (?=(?:Invoking|Oneiric|Absent|Altered)\b)", "an ", text)
+                if text:
+                    told.append(text[0].upper() + text[1:])
+                break
+        else:
+            raise SystemExit("no words for " + key)
+    return ". ".join(dict.fromkeys(told))
+
+
+# ---------------------------------------------------------------- the trees
+
+def tree(source, wanted, text):
+    """-> nodes {hash: {...}}, neighbours {hash: set}. Choices of a node are inside it."""
+    place, near = {}, defaultdict(set)
+    for group in source["groups"]:
+        for p in group["passives"]:
+            turn = 2 * math.pi * p["position_clockwise"] / source["skills_per_orbit"][p["radius"]]
+            reach = source["orbit_radii"][p["radius"]]
+            place[p["hash"]] = group["x"] + reach * math.sin(turn), group["y"] - reach * math.cos(turn)
+            for other in p["connections"]:
+                near[p["hash"]].add(other)
+                near[other].add(p["hash"])
+    chosen = {p["hash"]: p for p in source["passives"].values() if wanted(p)}
+    for p in chosen.values():
+        if isinstance(p["stats"], dict):
+            p["stats"] = {re.sub("^brequel_(reward_)?", "", k): v for k, v in p["stats"].items()}
+    nodes = {h: {"id": p["id"], "name": p["name"], "text": text(p), "at": place[h], "big": bool(p["is_notable"] or p["is_keystone"]),
+                 "stats": p["stats"] if isinstance(p["stats"], dict) else {}, "options": []} for h, p in chosen.items() if h in place}
+    by_id = {re.sub(r"_+$", "", n["id"]): n for n in nodes.values()}
+    for h, p in sorted(chosen.items(), key=lambda x: x[1]["id"]):
+        if h not in place:
+            parent = by_id[re.fullmatch(r"(.*\d)[a-z]_*", p["id"])[1]]
+            parent["options"].append([p["name"].split(": ")[-1], text(p)])
+    return nodes, {h: {o for o in near[h] if o in nodes} for h in nodes}
+
+
+# ---------------------------------------------------------------- what can be farmed
+# (id, title, group, {stat: factor}, needed point, options to pick, items to price, tip)
+# A factor is per point that has the stat. "+stat" adds value% of what you farm; "x" forbids the stat.
+
+OTHER_WAYS = ("convert_items_to_gold", "only_catalysts")
+QUALITY = {"minimum_modifier_level": 1.15, "minimum_modifier_levelb": 1.15, "modifier_value_lucky_rolls_+": 1.08}
+
+
+def orbs(*stats, **more):
+    return {**{s: "%" for s in stats}, **{s: "x" for s in OTHER_WAYS}, **more}
+
+
+CATALYSTS = {"convert_items_to_gold": "x", "@block_catalyst": 1.06}
+GOALS = {"currency": [
+    ("divine", "Divine Orbs", "Orbs", orbs("divine_orb_chance_+%", no_divine_orbs="x", no_orbs_of_annulment=1.04), "", {}, ["Divine Orb"], ""),
+    ("annulment", "Orbs of Annulment", "Orbs", orbs("orb_of_anunulment_chance_+%", no_orbs_of_annulment="x", no_divine_orbs=1.04), "", {}, ["Orb of Annulment"], ""),
+    ("exalted", "Exalted Orbs", "Orbs", {**orbs("exalted_orb_chance_+%"), "additional_exalted_orb_chance_%": "again", "10_additional_exalted_orb_chance_%": "ten"}, "", {},
+     ["Exalted Orb", "Greater Exalted Orb", "Perfect Exalted Orb"], ""),
+    ("chaos", "Chaos Orbs", "Orbs", {**orbs("chaos_orb_chance_+%"), "3_to_7_additional_chaos_or_vaal_chance_%": "five", "@Selectively Bred": 1.15}, "", {"Selectively Bred": "Vaal Orbs"},
+     ["Chaos Orb", "Greater Chaos Orb", "Perfect Chaos Orb"], ""),
+    ("vaal", "Vaal Orbs", "Orbs", {**orbs("vaal_orb_chance_+%"), "3_to_7_additional_chaos_or_vaal_chance_%": "five", "@Selectively Bred": 1.15}, "", {"Selectively Bred": "Chaos Orbs"}, ["Vaal Orb"], ""),
+    ("regal", "Regal Orbs", "Orbs", {**orbs("regal_orb_chance_+%", no_chance_orbs=1.0), "additional_regal_orb_chance_%": "again"}, "", {},
+     ["Regal Orb", "Greater Regal Orb", "Perfect Regal Orb"], ""),
+    ("alchemy", "Orbs of Alchemy", "Orbs", {**orbs("orb_of_alchemy_chance_+%"), "additional_alchemy_orb_chance_%": "again"}, "", {}, ["Orb of Alchemy"], ""),
+    ("jeweller", "Jeweller's Orbs", "Orbs", orbs("jewellers_orb_chance_+%", no_perfect_jewellers_orbs="x"), "", {},
+     ["Perfect Jeweller's Orb", "Greater Jeweller's Orb", "Lesser Jeweller's Orb"], "Settle for Less is left out on purpose: it stops Perfect Jeweller's Orbs, the ones worth money."),
+    ("quality", "Quality currency", "Orbs", {**orbs("quality_currency_chance_+%"), "2_additional_quality_currency_same_type_chance_%": "again"}, "", {},
+     ["Gemcutter's Prism", "Glassblower's Bauble", "Arcanist's Etcher", "Armourer's Scrap", "Blacksmith's Whetstone"], "Virtueless stops Gemcutter's Prisms, but makes all the others far more likely."),
+    ("transmutation", "Orbs of Transmutation", "Orbs", {**orbs("orb_of_transmutation_chance_+%", no_orbs_of_transmutation="x"), "display_birthed_items_always_greater_or_perfect": 3.0, "no_orbs_of_augmentation": 1.1}, "",
+     {"Cut Off the Lesser": "Improved Orbs of Transmutation"}, ["Perfect Orb of Transmutation", "Greater Orb of Transmutation"], ""),
+    ("augmentation", "Orbs of Augmentation", "Orbs", {**orbs("orb_of_augmentation_chance_+%", no_orbs_of_augmentation="x"), "display_birthed_items_always_greater_or_perfect": 3.0, "no_orbs_of_transmutation": 1.1}, "",
+     {"Cut Off the Lesser": "Improved Orbs of Augmentation"}, ["Perfect Orb of Augmentation", "Greater Orb of Augmentation"], ""),
+    ("everything", "A bit of everything", "Orbs", orbs(), "", {}, [], "The most items per Wombgift, without steering what they are."),
+    ("catalysts", "Catalysts", "Breach items", {**CATALYSTS, "only_catalysts": "all", "catalyst_chance_%": "share", "additional_catalyst_same_type_chance_%": "more", "additional_catalyst_different_type_chance_%": "more"}, "", {},
+     ["Reaver Catalyst", "Sibilant Catalyst", "Xoph's Catalyst", "Flesh Catalyst", "Esh's Catalyst", "Tul's Catalyst"], ""),
+    ("refined", "Refined Catalysts", "Breach items", {**CATALYSTS, "only_catalysts": "all", "catalyst_chance_%": "share", "special_catalyst_chance_%": "of", "additional_jewel_catalyst_same_type_chance_%": "more", "additional_jewel_catalyst_different_type_chance_%": "more"}, "Enhanced Creation", {},
+     ["Refined Necrotic Catalyst", "Refined Reaver Catalyst", "Refined Skittering Catalyst", "Refined Chayula's Catalyst", "Refined Sibilant Catalyst", "Refined Xoph's Catalyst"], ""),
+    ("splinters", "Breach Splinters and Sacs", "Breach items", {"convert_items_to_gold": "x", "only_catalysts": "x", "16_to_24_additional_splinters_chance_%": 1.5, "breachlord_sac_chance_%": 1.6}, "Scavenge the Remains", {},
+     ["Breachlord Sac", "Breachstone", "Breach Splinter"], "300 splinters become a Revelatory Wombgift, which grows into a Breachstone."),
+    ("rare", "Collarbones and Breach Essences", "Breach items", {"convert_items_to_gold": "x", "only_catalysts": "x", "essence_chance_%": 1.35}, "Curse of the Abyss", {}, ["Altered Collarbone", "Essence of the Breach"], ""),
+    ("gold", "Gold", "Other", {"only_catalysts": "x"}, "Overgrown Greed", {}, [], ""),
+], "amulets": [], "rings": [], "belts": []}
+
+
+def gear(womb, ident, title, group, factors, need="", picks=None, tip="", quality=QUALITY):
+    GOALS[womb].append((ident, title, group, {**quality, **factors}, need, picks or {}, [], tip))
+
+
+SUFFIX = {"minimum_suffix_modifier_level": 1.12, "suffix_modifier_value_lucky_rolls_+": 1.05, "suffix_modifier_values_always_max": 1.1}
+PREFIX = {"minimum_prefix_modifier_level": 1.12, "prefix_modifier_value_lucky_rolls_+": 1.05, "prefix_modifier_values_always_max": 1.1}
+for kind in ("Absent", "Portent", "Lament"):
+    gear("amulets", kind.lower(), kind + " Amulets", "Special bases", {"%s_amulet_chance_+%%" % kind.lower(): "kind"}, "Forms Beyond Understanding",
+         tip={"Absent": "The rarest of the three special bases.", "Portent": "Rarer than Lament, more common than Absent.", "Lament": "The most common of the three special bases."}[kind])
+gear("amulets", "corona", "Corona Amulets", "Special bases", {}, "The Burden of Authority")
+gear("amulets", "lords", "Breachlord modifiers", "Only from the tree", {}, "Jewel of the Lords", tip="Pick one of the four. Each is a crafted modifier that only the Genesis Tree makes.")
+gear("amulets", "rare", "Good rare amulets", "Rares", {**SUFFIX, **PREFIX, "@block_base": 1.05}, tip="For amulets with good modifiers in general, such as +levels to skills. Those stay a gamble.")
+for kind in ("Fire", "Cold", "Lightning"):
+    gear("amulets", kind.lower(), kind + " resistance", "Rares", {**SUFFIX, "guarantee_resistance_modifier": 2.5, "minimum_resistance_modifier_level": 1.3, "@Imbue the Body": 1.8,
+         "minimum_%s_resistance_modifier_level" % kind.lower(): 1.3}, "Scarred Flesh", {"Imbue the Body": kind + " Resistance"})
+gear("amulets", "chaosres", "Chaos resistance", "Rares", {**SUFFIX, "guarantee_resistance_modifier": 2.5, "minimum_resistance_modifier_level": 1.2, "minimum_chaos_resistance_modifier_levelb": 1.5}, "Scarred Flesh")
+for kind in ("Strength", "Dexterity", "Intelligence"):
+    gear("amulets", kind.lower(), kind, "Rares", {**SUFFIX, "guarantee_attribute_modifier": 2.0, "minimum_attribute_modifier_level": 1.3, "@Inherited Talents": 2.4,
+         "minimum_%s_modifier_level" % kind.lower(): 1.3}, "Inherited Talents", {"Inherited Talents": kind})
+for kind in ("Life", "Mana"):
+    gear("amulets", kind.lower(), kind, "Rares", {**PREFIX, "guarantee_resource_modifier": 2.0, "@Form or Focus": 1.8, "minimum_%s_modifier_level%s" % (kind.lower(), "a" * (kind == "Mana")): 1.4}, "Form or Focus", {"Form or Focus": kind})
+for kind in ("Armour", "Evasion", "Energy Shield"):
+    gear("amulets", kind.lower().replace(" ", ""), kind, "Rares", {**PREFIX, "guarantee_defence_modifier": 2.0, "minimum_defence_modifier_levela": 1.3, "@Evolved Hide": 1.8,
+         "minimum_%s_modifier_level" % kind.lower().replace(" ", "_"): 1.3}, "Evolved Hide", {"Evolved Hide": kind})
+
+MINION = {"guarantee_x_minion_modifiers": 2.0, "guarantee_two_minion_modifiers": 1.8, "minimum_minion_modifier_level": 1.35, "minion_modifier_value_lucky_rolls_+": 1.1}
+CASTER = {"guarantee_x_caster_modifier": 2.0, "guarantee_two_caster_modifiers": 1.8, "minimum_caster_modifier_levela": 1.35, "caster_modifier_value_lucky_rolls_+": 1.1}
+LEAF = {"rings": ({"minimum_minion_%s_modifier_levelb" % k: 1.12 for k in ("damage", "speed", "resistance")}, {"minimum_caster_%s_modifier_levela" % k: 1.12 for k in ("speed", "crit", "prefix")}),
+        "belts": ({"minimum_minion_%s_modifier_levela" % k: 1.12 for k in ("prefix", "suffix")}, {"minimum_caster_%s_modifier_levela" % k: 1.12 for k in ("prefix", "suffix")})}
+CRAFTED = "Only from the tree"
+for womb, one, minion, caster in (("rings", "rings", "Hand in the Grave", "First Working"), ("belts", "belts", "Stench of Carrion", "Imperfect Sacrifice")):
+    gear(womb, "minion", "Minion " + one, "Minion and caster", {**MINION, **LEAF[womb][0]}, minion, tip="Two minion modifiers at once is what makes these sell.")
+    gear(womb, "caster", "Caster " + one, "Minion and caster", {**CASTER, **LEAF[womb][1]}, caster)
+for ident, title, need, base in (
+        ("multitudes", "More temporary minions", "Legion from Beyond: Multitudes", MINION), ("effigies", "Offerings and puppet master", "Augmented Effigies", MINION),
+        ("pets", "Minion commands and cooldown", "Disciplined Pets", MINION), ("skin", "Minion armour break, ailments", "Under Their Skin", MINION),
+        ("morbid", "Extra chaos damage, spell impale", "Morbid Magic", CASTER), ("body", "Mana before life, invocation", "Beyond the Body", CASTER),
+        ("unrestrained", "More infusions and exposure", "Unrestrained", CASTER), ("master", "Spell damage as extra elemental", "Master of One", CASTER)):
+    gear("rings", ident, title, CRAFTED, base, need)
+gear("rings", "breach", "Breach Rings", "Special bases", {"breach_ring_additional_quality": 1.25}, "Otherworldly Clutch")
+for ident, title, need in (("limbs", "Biostatic or Grasping Rings", "Prime Appendages"), ("pulp", "Kinetic or Oneiric Rings", "Beaten to a Pulp"), ("engorged", "Vitalic or Mnemonic Rings", "Engorged")):
+    gear("rings", ident, title, "Special bases", {}, need)
+for womb, rows in (("rings", (("damage", "Damage", "minimum_damage_modifier_level"), ("resist", "Resistances", "minimum_resistance_modifier_level"),
+                             ("resource", "Life and mana", "minimum_resource_modifier_levela"), ("attribute", "Attributes", "minimum_attribute_modifier_level"))),
+                   ("belts", (("resist", "Resistances", "minimum_resistance_modifier_level"), ("resource", "Life and mana", "minimum_resource_modifier_levela"),
+                              ("flask", "Flasks", "minimum_flask_modifier_level"), ("charm", "Charms", "minimum_charm_modifier_level")))):
+    for ident, title, stat in rows:
+        gear(womb, ident, title, "Rares", {stat: 1.5})
+for ident, title, need in (("death", "Archon of Undeath, spectres", "Beyond Death"), ("crypt", "Gigantic minions, projectiles", "Strength of the Crypt"),
+                           ("shepherd", "Minion splash, reservation", "Shepherd's Touch")):
+    gear("belts", ident, title, CRAFTED, MINION, need)
+for ident, title, need in (("elements", "Infusion damage modifiers", "Extract the Elements"), ("power", "Ailment strength and seals", "Abberant Power"), ("arcane", "Archon duration and effect", "Arcane Possession")):
+    gear("belts", ident, title, CRAFTED, CASTER, need)
+for title, need in (("Stalking", "Twisted Pursuit"), ("Sinew", "Muscular Amalgamation"), ("Invoking", "Unexpected Finesse"), ("Forking", "Surprise Spark")):
+    gear("belts", title.lower(), title + " Belts", "Special bases", {}, need)
+
+
+# ---------------------------------------------------------------- finding the best points
+
+def score(factors, nodes, taken):
+    total, names = defaultdict(int), []
+    for h in taken:
+        for stat, value in nodes[h]["stats"].items():
+            total[stat] += value
+        names.append(h)
+    result = 1 + total["additional_item_chance_%"] / 100
+    result *= 1 + 5 * total["5_additional_items_same_type_chance_%"] / 100
+    result *= ((1 + total["resource_cost_+%"] / 100) * (1 - total["consume_no_resource_chance_%"] / 100)) ** -.5     # Hiveblood is half of the cost
+    if "@block_catalyst" in factors or "@block_base" in factors:
+        blocks = sum(nodes[h]["stats"].get("display_item_cannot_be_base_type", 0) for h in names if nodes[h]["name"] != "Selectively Bred")
+        result *= factors.get("@block_catalyst", factors.get("@block_base")) ** blocks
+    again, share, all_of, more, of = 1, .08, False, 1, None
+    kinds = {"lament": .5, "portent": .3, "absent": .2}          # guides agree on the order, not on numbers
+    for stat, factor in factors.items():
+        if stat.startswith("@"):
+            if not stat.startswith("@block") and any(nodes[h]["name"] == stat[1:] for h in names):
+                result *= factor
+            continue
+        value = total[stat]
+        if factor == "x":
+            if value:
+                return 0
+        elif factor == "%":
+            result *= 1 + value / 100
+        elif factor == "again":
+            again += value / 100
+        elif factor == "ten":
+            again += 10 * value / 100
+        elif factor == "five":
+            again += 5 * value / 100
+        elif factor == "share":
+            share += value / 100
+        elif factor == "all":
+            all_of = bool(value)
+        elif factor == "more":
+            more += value / 100
+        elif factor == "of":
+            of = value / 100
+        elif factor == "kind":
+            own = kinds[stat.split("_")[0]]
+            weights = {k: w * (1 + total[k + "_amulet_chance_+%"] / 100) for k, w in kinds.items()}
+            result *= weights[stat.split("_")[0]] / sum(weights.values()) / own
+        elif value:
+            result *= factor ** sum(stat in nodes[h]["stats"] for h in names)
+    if any(f == "all" for f in factors.values()):
+        result *= 1 if all_of else min(1, share)
+    return result * again * more * (1 if of is None else of)
+
+
+def paths(near, taken):
+    """{point: shortest list of points to reach it from the taken ones}"""
+    reached, queue = {h: [] for h in taken}, list(taken)
+    for h in queue:
+        for other in sorted(near[h]):
+            if other not in reached:
+                reached[other] = reached[h] + [other]
+                queue.append(other)
+    return reached
+
+
+def plan(job):
+    """The best points for 1 to `most` points, each in the order to take them."""
+    nodes, near, start, factors, need, most = job
+    first = frozenset([start])
+    if need:
+        goal = next(h for h, n in nodes.items() if n["name"] == need)
+        first |= set(paths(near, first)[goal])
+    states = defaultdict(dict)
+    states[len(first) - 1][first] = score(factors, nodes, first)
+    best, plans = {}, {}
+    for count in range(len(first) - 1, most + 1):
+        kept = sorted(states.pop(count, {}).items(), key=lambda s: (-s[1], sorted(s[0])))[:BEAM]
+        for taken, value in kept:
+            if count and value > best.get("value", 0) * (1 + 1e-9):
+                best = {"value": value, "taken": taken}
+            for path in paths(near, taken).values():
+                if path and count + len(path) <= most:
+                    now = taken | set(path)
+                    if now not in states[count + len(path)]:
+                        states[count + len(path)][now] = score(factors, nodes, now)
+        if best:
+            plans[count] = order(nodes, near, start, factors, best["taken"], need), round(best["value"] / max(score(factors, nodes, first), 1e-9), 3)
+    return plans
+
+
+def order(nodes, near, start, factors, wanted, need):
+    """Strongest first, always connected."""
+    inside, taken, done = {h: near[h] & wanted for h in wanted}, frozenset([start]), []
+    while len(taken) < len(wanted):
+        now = score(factors, nodes, taken)
+
+        def worth(path):
+            gain = score(factors, nodes, taken | set(path)) / now if now else 1 + score(factors, nodes, taken | set(path))
+            return math.log(max(gain, 1e-9)) / len(path)
+        options = [p for p in paths(inside, taken).values() if p]
+        path = max(options, key=lambda p: (any(nodes[h]["name"] == need for h in p) if need else 0, worth(p), -len(p), str(p)))
+        done += path
+        taken |= set(path)
+    return done
+
+
+# ---------------------------------------------------------------- the Breach atlas: points stay spent, so one order each
+
+ATLAS = {"currency": ("Lavish Fruit", ["Breeding Program", "Moment of Risk", "Diverse Control", "Growing Wealth", "Shape the Chains"]),
+         "amulets": ("Ornate Fruit", ["Breeding Program", "Diverse Control", "Exquisite Design", "Moment of Risk", "Shape the Chains"]),
+         "rings": ("Signet Fruit", ["Breeding Program", "Diverse Control", "Moment of Risk", "Shape the Chains"]),
+         "belts": ("Banded Fruit", ["Breeding Program", "Diverse Control", "Moment of Risk", "Shape the Chains"]),
+         "breachstone": ("Lavish Fruit", ["Moment of Risk", "Shape the Chains", "Reality Wound", "Breeding Program", "Diverse Control"])}
+LATER = ["Reality Wound", "Frantic Invasion", "Study the Chains", "Swelling Hives", "Essence Transference", "Growing Wealth", "Exquisite Design", "Reactive Hiveseeding",
+         "Flesh Flower", "Provoke the Swarm", "Tear Open the Rift", "Sole Purpose"]
+
+
+def atlas_order(nodes, near, start, names):
+    done = []
+    for name in names + LATER:
+        goal = next(h for h, n in nodes.items() if n["name"] == name)
+        done += paths(near, [start] + done)[goal]
+    return done + [h for h in nodes if h not in done and h != start]
+
+
+def packed(nodes, near, start):
+    """Lists instead of hashes, places from 0 to 1000 wide. -> (data, {hash: number})"""
+    number = {h: i for i, h in enumerate(sorted(nodes, key=lambda h: (h != start, nodes[h]["id"])))}
+    xs, ys = [n["at"][0] for n in nodes.values()], [n["at"][1] for n in nodes.values()]
+    scale = 1000 / (max(xs) - min(xs))
+    rows = [[n["name"], n["text"], round((n["at"][0] - min(xs)) * scale), round((n["at"][1] - min(ys)) * scale), int(n["big"]), n["options"]]
+            for n in sorted(nodes.values(), key=lambda n: number[next(h for h in nodes if nodes[h] is n)])]
+    links = sorted({tuple(sorted((number[a], number[b]))) for a in nodes for b in near[a]})
+    return {"nodes": rows, "links": links}, number
+
+
+def main(genesis, atlas):
+    genesis, atlas = (json.loads(Path(p).read_text("utf-8")) for p in (genesis, atlas))
+    data = {"wombs": {}, "atlas": {}}
+    jobs, where = [], []
+    for womb, (title, gift, most) in WOMBS.items():
+        nodes, near = tree(genesis, lambda p: p["id"].startswith("BrequelTree" + title) and "Start" not in p["id"], lambda p: words(p["stats"]))
+        start = next(h for h, n in nodes.items() if n["id"].endswith("Slot"))
+        # points the game stacks on one spot are spread out, so all can be seen
+        spots = defaultdict(list)
+        for h, n in nodes.items():
+            spots[round(n["at"][0] / 60), round(n["at"][1] / 60)].append(h)
+        data["wombs"][womb], number = packed(nodes, near, start)
+        data["wombs"][womb].update(title=title, gift=gift, most=most, goals=[])
+        print(womb, len(nodes), "points,", sum(len(v) - 1 for v in spots.values()), "on the same spot")
+        for goal in GOALS[womb]:
+            jobs.append((nodes, near, start, goal[3], goal[4], most))
+            where.append((womb, goal, number))
+    with Pool() as pool:
+        for (womb, goal, number), plans in zip(where, pool.map(plan, jobs, 1)):
+            ident, title, group, _factors, need, picks, prices, tip = goal
+            data["wombs"][womb]["goals"].append({"id": ident, "title": title, "group": group, "picks": picks, "prices": prices, "tip": tip,
+                                                 "plans": {str(n): [number[h] for h in points] for n, (points, _v) in plans.items()}})
+            print("  %-9s %-46s from %2d points, best at %d" % (womb, title, min(plans), max(plans)))
+    nodes, near = tree(atlas, lambda p: (p.get("atlas_subtree") or {}).get("id") == "Breach",
+                       lambda p: re.sub(r"\[(?:[^\]|]*\|)?([^\]]*)\]", r"\1", ". ".join(p["stats"]) if isinstance(p["stats"], list) else "").replace("\n", " "))
+    start = next(h for h, n in nodes.items() if n["id"].endswith("Start"))
+    data["atlas"], number = packed(nodes, near, start)
+    data["atlas"]["orders"] = {womb: {"fruit": fruit, "order": [number[h] for h in atlas_order(nodes, near, start, names)]} for womb, (fruit, names) in ATLAS.items()}
+    OUT.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), "utf-8", newline="\n")
+    print(OUT.name, OUT.stat().st_size, "bytes")
+
+
+if __name__ == "__main__":
+    main(*sys.argv[1:3])
