@@ -315,7 +315,7 @@ class PricePanel(tk.Frame):
             if not mod.searchable:
                 self._text(row, "Not searchable: " + shown, theme.MUTED, theme.FONT_SMALL).pack(fill="x", padx=(4, 0))
                 continue
-            ticked = tk.BooleanVar(self, ticks and mod.kind in ("explicit", "fractured", "desecrated", "crafted"))
+            ticked = tk.BooleanVar(self, mod.uses_left or ticks and mod.kind in ("explicit", "fractured", "desecrated", "crafted"))
             minimum = tk.StringVar(self, show_number(mod.default_min()))
             if mod.value is not None:
                 tk.Entry(row, textvariable=minimum, width=6, justify="right", bg=theme.RAISED, fg=theme.TEXT,
@@ -339,7 +339,7 @@ class PricePanel(tk.Frame):
                        font=theme.FONT_SMALL).pack(side="left", padx=4)
             self._label(line, "of the ticked mods", font=theme.FONT_SMALL).pack(side="left")
         self.exact_base = tk.BooleanVar(self, item.rarity not in ("Rare", "Magic") or not item.category
-                                        or not item.identified or item.kind == "waystone")
+                                        or not item.identified or item.kind == "waystone" or item.category == "map.tablet")
         if item.category and item.rarity != "Unique" and item.kind in ("gear", "waystone"):
             self._check(options, "Only this base: " + item.base, self.exact_base).pack(fill="x")
         self.match_corrupted = tk.BooleanVar(self, item.rarity == "Unique" or item.kind in ("gem", "waystone"))
@@ -357,9 +357,10 @@ class PricePanel(tk.Frame):
         self.canvas.yview_moveto(0)
 
     def _ticks_changed(self):
-        """Uniques need every ticked mod; on others one may miss. Allowing more finds junk at the lowest price."""
-        count = sum(ticked.get() for _, ticked, _ in self.rows)
-        self.at_least.set(str(max(1, count if count <= 3 or self.item.rarity == "Unique" else count - 1)))
+        """Uniques and tablets need every ticked mod; on others one may miss. Allowing more finds junk at the lowest price."""
+        count = sum(ticked.get() for mod, ticked, _ in self.rows if not mod.uses_left)
+        every = count <= 3 or self.item.rarity == "Unique" or self.item.category == "map.tablet"
+        self.at_least.set(str(max(1, count if every else count - 1)))
 
     def _query(self):
         chosen = []

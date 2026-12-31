@@ -16,6 +16,7 @@ STAT_SUFFIX = re.compile(r"\s*\((Local|Jewellery|Armour|Weapons|Jewel|Charm|Glob
 STATUS = {"corrupted": "corrupted", "twice corrupted": "corrupted", "mirrored": "mirrored",
           "unidentified": "unidentified", "sanctified": "sanctified", "fractured item": "fractured",
           "desecrated item": "desecrated", "split": "split"}
+COUNTED = re.compile(r"\b(?:an?|1) (?=(?:additional|extra)\b)|(?<=\bcontain )1 ", re.I)
 OPPOSITE = {"increased": "reduced", "reduced": "increased", "more": "less", "less": "more"}
 
 CATEGORIES = {
@@ -49,9 +50,16 @@ class Mod:
     def searchable(self):
         return bool(self.stat_ids)
 
+    @property
+    def uses_left(self):
+        """A tablet's "10 uses remaining"."""
+        return self.kind == "implicit" and self.text.endswith(("use remaining", "uses remaining"))
+
     def default_min(self):
         if self.value is None:
             return None
+        if self.uses_left or float(self.value).is_integer() and abs(self.value) <= 5:
+            return int(self.value)      # one less of a small count is a much cheaper item
         wanted = self.value * (0.9 if self.value >= 0 else 1.1)
         return int(wanted) if float(self.value).is_integer() else round(wanted, 1)
 
@@ -105,6 +113,13 @@ def _key(text):
     return re.sub(r"\s+", " ", text).strip().lower()
 
 
+def _loose(text):
+    """Trade lists some mods for one only ("an additional Rare Monster") while the item says "2 additional Rare Monsters"."""
+    text = COUNTED.sub("# ", text)
+    words = _key(text).split()
+    return " ".join(re.sub(r"(?<=x|h)es$|(?<=[a-z]{2})s$", "", word) for word in words)
+
+
 def class_group(item_class):
     category = CATEGORIES.get(item_class.lower(), "")
     if category in ("armour.quiver", "flask.charm"):
@@ -130,14 +145,17 @@ class StatIndex:
     """Looks up trade stat ids from the wording printed on an item."""
 
     def __init__(self, stats_result):
-        self.groups = {}
+        self.groups, self.loose = {}, {}
         for group in stats_result:
             table = self.groups.setdefault(group["id"], {})
+            loose = self.loose.setdefault(group["id"], {})
             for entry in group["entries"]:
                 match = STAT_SUFFIX.search(entry["text"])
                 suffix = match.group(1) if match else ""
                 bare = clean(STAT_SUFFIX.sub("", entry["text"]))
                 table.setdefault(_key(bare), []).append((entry["id"], bare, suffix))
+                counted = COUNTED.sub("# ", bare)
+                loose.setdefault(_loose(bare), []).append((entry["id"], counted, suffix))
 
     @staticmethod
     def _values(template, text):
@@ -154,9 +172,10 @@ class StatIndex:
                 return None
         return values
 
-    def _lookup(self, text, kind, item_class):
+    def _lookup(self, text, kind, item_class, loose=False):
         fitting, plain, other = {}, {}, {}
-        for stat_id, template, suffix in self.groups.get(kind, {}).get(_key(text), []):
+        table, key = (self.loose, _loose(text)) if loose else (self.groups, _key(text))
+        for stat_id, template, suffix in table.get(kind, {}).get(key, []):
             values = self._values(template, text)
             if values is None:
                 continue
@@ -173,17 +192,18 @@ class StatIndex:
 
     def match(self, text, kind, item_class=""):
         text = clean(text)
-        kinds = [kind] + (["sanctum"] if item_class.lower() == "relics" and kind == "explicit" else [])
-        for group in kinds:
-            ids, value = self._lookup(text, group, item_class)
-            if ids:
-                return Mod(text, kind, ids, value)
-        for word, opposite in OPPOSITE.items():
-            swapped, count = re.subn(r"\b%s\b" % word, opposite, text, count=1)
-            if count:
-                ids, value = self._lookup(swapped, kind, item_class)
-                if ids and value is not None:
-                    return Mod(text, kind, ids, value, inverted=True)
+        kinds = ([kind] + (["sanctum"] if item_class.lower() == "relics" and kind == "explicit" else []))[::-1]    # relics have a list of their own
+        for loose in (False, True):
+            for group in kinds:
+                ids, value = self._lookup(text, group, item_class, loose)
+                if ids:
+                    return Mod(text, kind, ids, value)
+            for word, opposite in OPPOSITE.items():
+                swapped, count = re.subn(r"\b%s\b" % word, opposite, text, count=1)
+                for group in kinds if count else ():
+                    ids, value = self._lookup(swapped, group, item_class, loose)
+                    if ids and value is not None:
+                        return Mod(text, kind, ids, value, inverted=True)
         return Mod(text, kind)
 
 
@@ -214,7 +234,7 @@ def _mods_from(lines, index, item_class, default_kind):
     for line in lines:
         header = ADVANCED.match(line)
         if header:
-            words = header.group(1).lower()
+            words = re.sub(r'"[^"]*"', "", header.group(1)).lower()     # the mod's own name can hold "Runes"
             kind = next((t for t in TAGS if t in words), default_kind)
             continue
         if in_reminder or (line.startswith("(") and not TAG_END.match(line)):

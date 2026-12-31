@@ -302,6 +302,8 @@ def build_query(item, chosen=(), at_least=None, exact_base=True, match_corrupted
         query["filters"] = filters
 
     stats, several = [], False
+    always = [(mod, minimum) for mod, minimum in chosen if mod.uses_left]     # never the one that may miss
+    chosen = [(mod, minimum) for mod, minimum in chosen if not mod.uses_left]
     for mod, minimum in chosen:
         several = several or len(mod.stat_ids) > 1
         for stat_id in mod.stat_ids:
@@ -315,6 +317,9 @@ def build_query(item, chosen=(), at_least=None, exact_base=True, match_corrupted
         query["stats"] = [{"type": "count", "value": {"min": needed}, "filters": stats}]
     else:
         query["stats"] = [{"type": "and", "filters": stats}]
+    if always:
+        query["stats"].append({"type": "and", "filters": [
+            dict({"id": mod.stat_ids[0]}, **({} if minimum is None else {"value": {"min": minimum}})) for mod, minimum in always]})
     return {"query": query, "sort": {"price": "asc"}}
 
 
