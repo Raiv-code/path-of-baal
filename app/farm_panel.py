@@ -1,6 +1,7 @@
-"""The Farm tab. First method: Breach, with the Genesis Tree and Breach atlas points for each thing it can give.
+"""The Farm tab: what to take on the trees for each thing to farm.
 
-The trees and the points come from farm_breach.json, made by tools/build_farm.py.
+Breach has the Genesis Tree and the Breach atlas. The other methods have an atlas tree and a page about tablets and maps.
+Everything comes from farm_<method>.json, made by tools/build_farm.py.
 """
 import functools
 import itertools
@@ -28,9 +29,16 @@ NEEDS = {"Flesh Flower": "Take it once you have killed Vruun.", "Tear Open the R
          "Sole Purpose": "Opens after you beat Xesht.", "Breeding Program": None, "Shape the Chains": "Pick Empower Rares. For more Hiveblood, pick Grow Quantity."}
 
 
-@functools.lru_cache(1)
-def data():
-    return json.loads(Path(__file__).with_name("farm_breach.json").read_text("utf-8"))
+METHODS = {"breach": "Breach", "delirium": "Delirium"}
+PAGES = {True: (("atlas", "Breach atlas"), ("genesis", "Genesis Tree")), False: (("maps", "Tablets and maps"), ("atlas", "Atlas points"))}
+FEARS = "I know your childhood fears..."
+EMOTIONS = ["Diluted Liquid Ire", "Diluted Liquid Guilt", "Diluted Liquid Greed", "Liquid Paranoia", "Liquid Envy", "Liquid Disgust", "Liquid Despair",
+            "Concentrated Liquid Fear", "Concentrated Liquid Suffering", "Concentrated Liquid Isolation"]      # 3 of one make the next
+
+
+@functools.lru_cache(None)
+def data(method="breach"):
+    return json.loads(Path(__file__).with_name("farm_%s.json" % method).read_text("utf-8"))
 
 
 def points_for(goal, points):
@@ -68,7 +76,9 @@ def load_prices(ctx):
 
     def price(name):
         found = book.stackable.get(name)
-        return found[1] * rate if found and rate else None
+        if found or name not in book.uniques:
+            return found[1] * rate if found and rate else None
+        return min(row[4] for row in book.uniques[name]) * rate if rate else None
     return price
 
 
@@ -130,7 +140,8 @@ class FarmPanel(tk.Frame):
         self.closed, self._width, self._timer = False, 0, None
         saved = ctx.config.get("farm")
         self.saved = dict(saved) if isinstance(saved, dict) else {}
-        self.page = "atlas" if self.saved.get("page") == "atlas" else "genesis"
+        self.method = self.saved.get("method") if self.saved.get("method") in METHODS else "breach"
+        self.page = self._first_page()
         self.womb = self.saved.get("womb") if self.saved.get("womb") in [*self.data["wombs"], "breachstone"] else "currency"
         self._build()
         self.show()
@@ -138,13 +149,26 @@ class FarmPanel(tk.Frame):
     # ------------------------------------------------------------ what is chosen
 
     @property
+    def breach(self):
+        return self.method == "breach"
+
+    def _first_page(self):
+        known = [name for name, _title in PAGES[self.breach]]
+        saved = self.saved.get("page")
+        return saved if saved in known else known[-1]
+
+    def _goals(self):
+        return self.data["wombs"][self.womb]["goals"] if self.breach else data(self.method)["goals"]
+
+    @property
     def goal(self):
-        goals = self.data["wombs"][self.womb]["goals"]
-        chosen = self.saved.get("goals")
-        wanted = chosen.get(self.womb) if isinstance(chosen, dict) else None
+        goals, chosen = self._goals(), self.saved.get("goals")
+        wanted = chosen.get(self.womb if self.breach else self.method) if isinstance(chosen, dict) else None
         return next((g for g in goals if g["id"] == wanted), goals[0])
 
     def _most(self):
+        if not self.breach:
+            return len(data(self.method)["nodes"]) - 1
         return len(self.data["atlas"]["nodes"]) - 1 if self.page == "atlas" else self.data["wombs"][self.womb]["most"]
 
     @property
@@ -155,7 +179,7 @@ class FarmPanel(tk.Frame):
         return min(self._most(), max(1, value)) if isinstance(value, int) and not isinstance(value, bool) else usual
 
     def _points_key(self):
-        return "atlas" if self.page == "atlas" else self.womb
+        return self.method if not self.breach else "atlas" if self.page == "atlas" else self.womb
 
     def _keep(self, name, value, key=None):
         if key is None:
@@ -164,6 +188,13 @@ class FarmPanel(tk.Frame):
             old = self.saved.get(name)
             self.saved[name] = dict(old if isinstance(old, dict) else {}, **{key: value})
         self.ctx.config.set("farm", self.saved)
+
+    def set_method(self, method):
+        self.method = method
+        self._keep("method", method)
+        self.page = self._first_page()
+        self._page_buttons()
+        self.show()
 
     def set_page(self, page):
         self.page = page
@@ -176,7 +207,7 @@ class FarmPanel(tk.Frame):
         self.show()
 
     def set_goal(self, ident):
-        self._keep("goals", ident, self.womb)
+        self._keep("goals", ident, self.womb if self.breach else self.method)
         self.show()
 
     def add_points(self, more):
@@ -191,16 +222,31 @@ class FarmPanel(tk.Frame):
         options.update(kw)
         return tk.Button(parent, text=text, command=command, **options)
 
+    def _menu(self, parent, **look):
+        button = tk.Menubutton(parent, activebackground=t.BORDER, activeforeground=t.TEXT, relief="flat", bd=0, cursor="hand2", anchor="w", takefocus=0, **look)
+        menu = tk.Menu(button, tearoff=0, bg=t.RAISED, fg=t.TEXT, activebackground=t.ACCENT, activeforeground=t.BG, disabledforeground=t.MUTED,
+                       font=t.FONT_SMALL, bd=0, activeborderwidth=0)
+        button.configure(menu=menu)
+        return button, menu
+
+    def _page_buttons(self):
+        for button in self.pages.values():
+            button.destroy()
+        self.pages = {}
+        for name, text in PAGES[self.breach]:
+            self.pages[name] = self._button(self.head, text, lambda n=name: self.set_page(n), bg=t.PANEL, font=t.FONT_BOLD)
+            self.pages[name].pack(side="right", padx=(0, 4))
+
     def _build(self):
         head = tk.Frame(self, bg=t.PANEL)
         head.pack(fill="x")
-        tk.Label(head, text="Breach", bg=t.PANEL, fg=t.TEXT, font=t.FONT_TITLE).pack(side="left", padx=(10, 6), pady=4)
-        self.pages = {}
-        for name, text in (("atlas", "Breach atlas"), ("genesis", "Genesis Tree")):
-            self.pages[name] = self._button(head, text, lambda n=name: self.set_page(n), bg=t.PANEL, font=t.FONT_BOLD)
-            self.pages[name].pack(side="right", padx=(0, 4))
-        row = tk.Frame(self, bg=t.BG)
-        row.pack(fill="x", padx=8, pady=(6, 0))
+        self.methods, menu = self._menu(head, bg=t.PANEL, fg=t.TEXT, font=t.FONT_TITLE, padx=6, pady=2)
+        self.methods.pack(side="left", padx=(4, 6), pady=2)
+        for name, title in METHODS.items():
+            menu.add_command(label=title, command=lambda n=name: self.set_method(n))
+        self.head, self.pages = head, {}
+        self._page_buttons()
+        row = self.womb_row = tk.Frame(self, bg=t.BG)
         self.wombs = {}
         for name in [*self.data["wombs"], "breachstone"]:
             title = self.data["wombs"][name]["title"] if name in self.data["wombs"] else "Breachstone"
@@ -215,11 +261,7 @@ class FarmPanel(tk.Frame):
         self.shown = tk.Label(self.count, bg=t.BG, fg=t.TEXT, font=t.FONT_BOLD, width=3)
         self.shown.pack(side="left")
         self._button(self.count, "+", lambda: self.add_points(1)).pack(side="left")
-        self.chooser = tk.Menubutton(self.row, bg=t.RAISED, fg=t.ACCENT, activebackground=t.BORDER, activeforeground=t.TEXT, relief="flat", bd=0, padx=8,
-                                     pady=4, font=t.FONT_BOLD, cursor="hand2", anchor="w", takefocus=0)
-        self.menu = tk.Menu(self.chooser, tearoff=0, bg=t.RAISED, fg=t.TEXT, activebackground=t.ACCENT, activeforeground=t.BG, disabledforeground=t.MUTED,
-                            font=t.FONT_SMALL, bd=0, activeborderwidth=0)
-        self.chooser.configure(menu=self.menu)
+        self.chooser, self.menu = self._menu(self.row, bg=t.RAISED, fg=t.ACCENT, font=t.FONT_BOLD, padx=8, pady=4)
         body = tk.Frame(self, bg=t.BG)
         body.pack(fill="both", expand=True, padx=(8, 2), pady=6)
         self.text = tk.Text(body, bg=t.BG, fg=t.TEXT, font=t.FONT, relief="flat", bd=0, wrap="word", width=10, height=5, highlightthickness=0,
@@ -231,7 +273,7 @@ class FarmPanel(tk.Frame):
         for name, style in {"head": dict(foreground=t.ACCENT, font=t.FONT_BOLD, spacing1=10), "bold": dict(font=t.FONT_BOLD, lmargin2=48),
                             "small": dict(foreground=t.MUTED, font=t.FONT_SMALL), "step": dict(foreground=t.MUTED, font=t.FONT_SMALL, lmargin1=48, lmargin2=48),
                             "pick": dict(foreground=t.GOOD, font=t.FONT_SMALL, lmargin1=48, lmargin2=48), "warn": dict(foreground=t.BAD, font=t.FONT_SMALL),
-                            "number": dict(foreground=t.ACCENT, font=t.FONT_BOLD)}.items():
+                            "number": dict(foreground=t.ACCENT, font=t.FONT_BOLD), "line": dict(lmargin2=48), "good": dict(foreground=t.GOOD)}.items():
             self.text.tag_configure(name, **style)
         self.text.tag_configure("number", tabs=(48,))
         self.map = None
@@ -285,13 +327,18 @@ class FarmPanel(tk.Frame):
             button.configure(fg=t.ACCENT if name == self.page else t.MUTED)
         for name, button in self.wombs.items():
             button.configure(bg=t.ACCENT if name == self.womb else t.RAISED, fg=t.BG if name == self.womb else t.TEXT)
-        genesis, stone = self.page == "genesis", self.womb == "breachstone"
-        if genesis and not stone:
+        self.methods.configure(text="\N{BLACK DOWN-POINTING SMALL TRIANGLE} " + METHODS[self.method])
+        if self.breach:
+            self.womb_row.pack(fill="x", padx=8, pady=(6, 0), before=self.row)
+        else:
+            self.womb_row.pack_forget()
+        genesis, stone = self.page == "genesis", self.breach and self.womb == "breachstone"
+        if genesis and not stone or not self.breach:
             self.chooser.pack(side="left", fill="x", expand=True)
             self._fill_menu()
         else:
             self.chooser.pack_forget()
-        if genesis and stone:
+        if genesis and stone or self.page == "maps":
             self.count.pack_forget()
         else:
             self.count.pack(side="right")
@@ -299,7 +346,9 @@ class FarmPanel(tk.Frame):
         place = self.text.yview()[0] if keep_place else 0.0
         self.text.configure(state="normal")
         self.text.delete("1.0", "end")
-        if not genesis:
+        if not self.breach:
+            self._points() if self.page == "atlas" else self._maps()
+        elif not genesis:
             self._atlas()
         elif stone:
             self._stone()
@@ -312,7 +361,7 @@ class FarmPanel(tk.Frame):
         self.menu.delete(0, "end")
         goal = self.goal
         self.chooser.configure(text="\N{BLACK DOWN-POINTING SMALL TRIANGLE}  " + goal["title"])
-        for group, goals in itertools.groupby(self.data["wombs"][self.womb]["goals"], key=lambda g: g["group"]):
+        for group, goals in itertools.groupby(self._goals(), key=lambda g: g["group"]):
             if self.menu.index("end") is not None:
                 self.menu.add_separator()
             self.menu.add_command(label=group, state="disabled")
@@ -386,6 +435,72 @@ class FarmPanel(tk.Frame):
             return "Pick " + plan["fruit"] if node[0] == "Breeding Program" else NEEDS.get(node[0]) or ("Pick one: " + ", ".join(o[0] for o in node[5]) if node[5] else "")
         self._steps(tree["nodes"], order, pick)
         self._put("The order is our choice from what each point does and what Breach guides agree on.\n", "small")
+
+    # -- methods with an atlas tree only
+
+    def _ancient(self, goal):
+        """(take the point that turns emotions Ancient, why) for a goal about emotions."""
+        if goal["fears"] == "all":
+            return True, "Left for last on purpose. It turns 1 in 5 emotions Ancient, and most Ancient ones are worth far less. It also gives 25% more emotions from " \
+                         "monsters, so you should end up with as many normal ones and some Ancient ones on top. Many guides skip it."
+        normal, ancient = self.price(goal["fears"]), self.price("Ancient " + goal["fears"])
+        if not normal or not ancient:
+            return False, "It turns 1 in 5 emotions Ancient. There are no prices right now to tell if that helps you, so wait with it."
+        prices = "the Ancient one sells for %s, the normal one for %s" % (self._money("Ancient " + goal["fears"]), self._money(goal["fears"]))
+        return ancient > normal, "It turns 1 in 5 Ancient, and today %s." % prices
+
+    def _points(self):
+        tree, goal = data(self.method), self.goal
+        take, why = self._ancient(goal) if goal.get("fears") else (False, "It turns 1 in 5 emotions Ancient, and most of those are worth far less. It does nothing for this farm.")
+        order = goal["ancient" if take else "order"]
+        self._put(goal["tip"] + "\n", "small")
+        self._put(WARNING + "\n", "warn")
+        self._draw(tree, order[:self.points])
+        self._put("Take these, in this order\n", "head")
+
+        def pick(node):
+            return why if node[0] == FEARS else tree["opens"].get(node[0], "")
+        self._steps(tree["nodes"], order[:self.points], pick)
+        if not take:
+            self._put("Leave this one out\n", "head")
+            self._put(FEARS + "\n", "bold")
+            self._put(why + "\n", "small")
+        self._prices(goal["prices"])
+        self._put("Good to know\n", "head")
+        self._put("If a point is still locked, take the next one you can and come back to it.\n" + tree["note"] + "\n", "small")
+        self._put("The effects come from the game's data. The order is our choice from what each point does and what guides agree on.\n", "small")
+
+    def _maps(self):
+        goal = self.goal
+        self._put(goal["tip"] + "\n", "small")
+        self._put("Look for these on your tablets\n", "head")
+        for name, why in goal["tablets"]:
+            self._put("\N{BULLET}\t", "number")
+            self._put(name + "\n", "bold")
+            self._put(why[0].upper() + why[1:] + "\n", "step")
+        self._put("How to farm it\n", "head")
+        for number, line in enumerate(goal["maps"], 1):
+            self._put("%d\t" % number, "number")
+            self._put(line + "\n", "line")
+        self._prices(goal["prices"])
+        if goal.get("combine"):
+            self._combine()
+        if goal.get("reforge"):
+            self._reforge()
+
+    def _combine(self):
+        whole, splinter, divine = self.price("Simulacrum"), self.price("Simulacrum Splinter"), self.price("Divine Orb")
+        if whole and splinter:
+            self._put("Sell the splinters or combine them?\n", "head")
+            self._put("300 splinters sell for %s, a Simulacrum for %s. " % (money(300 * splinter, divine), money(whole, divine)))
+            self._put("Combine them before you sell.\n" if whole > 300 * splinter else "Sell the splinters as they are.\n", "good")
+
+    def _reforge(self):
+        worth = [(self.price(b) - 3 * self.price(a), a, b) for a, b in zip(EMOTIONS, EMOTIONS[1:]) if self.price(a) and self.price(b) and self.price(b) > 3 * self.price(a)]
+        if worth:
+            self._put("Worth more when you reforge them\n", "head")
+            for more, a, b in sorted(worth, reverse=True):
+                self._put("3 %s make 1 %s: %s more\n" % (a, b, money(more, self.price("Divine Orb"))), "small")
 
     def _stone(self):
         self._put(STONE + "\n")
