@@ -146,7 +146,7 @@ GOALS = {"currency": [
      {"Cut Off the Lesser": "Improved Orbs of Augmentation"}, ["Perfect Orb of Augmentation", "Greater Orb of Augmentation"], ""),
     ("everything", "A bit of everything", "Orbs", orbs(), "", {}, [], "The most items per Wombgift, without steering what they are."),
     ("catalysts", "Catalysts", "Breach items", {**CATALYSTS, "only_catalysts": "all", "catalyst_chance_%": "share", "additional_catalyst_same_type_chance_%": "more", "additional_catalyst_different_type_chance_%": "more"}, "", {},
-     ["Reaver Catalyst", "Sibilant Catalyst", "Xoph's Catalyst", "Flesh Catalyst", "Esh's Catalyst", "Tul's Catalyst"], ""),
+     ["Reaver Catalyst", "Sibilant Catalyst", "Xoph's Catalyst", "Flesh Catalyst", "Esh's Catalyst", "Tul's Catalyst"], "The most Catalysts per Wombgift."),
     ("refined", "Refined Catalysts", "Breach items", {**CATALYSTS, "only_catalysts": "all", "catalyst_chance_%": "share", "special_catalyst_chance_%": "of", "additional_jewel_catalyst_same_type_chance_%": "more", "additional_jewel_catalyst_different_type_chance_%": "more"}, "Enhanced Creation", {},
      ["Refined Necrotic Catalyst", "Refined Reaver Catalyst", "Refined Skittering Catalyst", "Refined Chayula's Catalyst", "Refined Sibilant Catalyst", "Refined Xoph's Catalyst"], ""),
     ("splinters", "Breach Splinters and Sacs", "Breach items", {"convert_items_to_gold": "x", "only_catalysts": "x", "16_to_24_additional_splinters_chance_%": 1.5, "breachlord_sac_chance_%": 1.6}, "Scavenge the Remains", {},
@@ -163,10 +163,10 @@ def gear(womb, ident, title, group, factors, need="", picks=None, tip="", qualit
 SUFFIX = {"minimum_suffix_modifier_level": 1.12, "suffix_modifier_value_lucky_rolls_+": 1.05, "suffix_modifier_values_always_max": 1.1}
 PREFIX = {"minimum_prefix_modifier_level": 1.12, "prefix_modifier_value_lucky_rolls_+": 1.05, "prefix_modifier_values_always_max": 1.1}
 for kind in ("Absent", "Portent", "Lament"):
-    gear("amulets", kind.lower(), kind + " Amulets", "Special bases", {"%s_amulet_chance_+%%" % kind.lower(): "kind"}, "Forms Beyond Understanding",
-         tip={"Absent": "The rarest of the three special bases.", "Portent": "Rarer than Lament, more common than Absent.", "Lament": "The most common of the three special bases."}[kind])
-gear("amulets", "corona", "Corona Amulets", "Special bases", {}, "The Burden of Authority")
-gear("amulets", "lords", "Breachlord modifiers", "Only from the tree", {}, "Jewel of the Lords", tip="Pick one of the four. Each is a crafted modifier that only the Genesis Tree makes.")
+    gear("amulets", kind.lower(), kind + " Amulets", "Special bases", {**SUFFIX, "%s_amulet_chance_+%%" % kind.lower(): "kind"}, "Forms Beyond Understanding",
+         tip={"Absent": "The rarest of the three. +3 to a skill type is the jackpot and needs a Wombgift of level 75 or more.", "Portent": "Rarer than Lament, more common than Absent. +3 to a skill type needs a Wombgift of level 75 or more.", "Lament": "The most common of the three. +3 to a skill type needs a Wombgift of level 75 or more."}[kind])
+gear("amulets", "corona", "Corona Amulets", "Special bases", {**SUFFIX, **PREFIX}, "The Burden of Authority")
+gear("amulets", "lords", "Breachlord modifiers", "Only from the tree", {**SUFFIX, **PREFIX}, "Jewel of the Lords", tip="Pick one of the four. Each is a crafted modifier that only the Genesis Tree makes.")
 gear("amulets", "rare", "Good rare amulets", "Rares", {**SUFFIX, **PREFIX, "@block_base": 1.05}, tip="For amulets with good modifiers in general, such as +levels to skills. Those stay a gamble.")
 for kind in ("Fire", "Cold", "Lightning"):
     gear("amulets", kind.lower(), kind + " resistance", "Rares", {**SUFFIX, "guarantee_resistance_modifier": 2.5, "minimum_resistance_modifier_level": 1.3, "@Imbue the Body": 1.8,
@@ -187,7 +187,7 @@ LEAF = {"rings": ({"minimum_minion_%s_modifier_levelb" % k: 1.12 for k in ("dama
         "belts": ({"minimum_minion_%s_modifier_levela" % k: 1.12 for k in ("prefix", "suffix")}, {"minimum_caster_%s_modifier_levela" % k: 1.12 for k in ("prefix", "suffix")})}
 CRAFTED = "Only from the tree"
 for womb, one, minion, caster in (("rings", "rings", "Hand in the Grave", "First Working"), ("belts", "belts", "Stench of Carrion", "Imperfect Sacrifice")):
-    gear(womb, "minion", "Minion " + one, "Minion and caster", {**MINION, **LEAF[womb][0]}, minion, tip="Two minion modifiers at once is what makes these sell.")
+    gear(womb, "minion", "Minion " + one, "Minion and caster", {**MINION, **LEAF[womb][0]}, minion, tip="Two minion modifiers at once is what makes these sell." + (" Cheap Wombgifts work too: +2 to minion skills rolls from level 64." if womb == "belts" else ""))
     gear(womb, "caster", "Caster " + one, "Minion and caster", {**CASTER, **LEAF[womb][1]}, caster)
 for ident, title, need, base in (
         ("multitudes", "More temporary minions", "Legion from Beyond: Multitudes", MINION), ("effigies", "Offerings and puppet master", "Augmented Effigies", MINION),
@@ -203,7 +203,7 @@ for womb, rows in (("rings", (("damage", "Damage", "minimum_damage_modifier_leve
                    ("belts", (("resist", "Resistances", "minimum_resistance_modifier_level"), ("resource", "Life and mana", "minimum_resource_modifier_levela"),
                               ("flask", "Flasks", "minimum_flask_modifier_level"), ("charm", "Charms", "minimum_charm_modifier_level")))):
     for ident, title, stat in rows:
-        gear(womb, ident, title, "Rares", {stat: 1.5})
+        gear(womb, ident, title, "Rares", {stat: 1.5}, tip="Guides say these belts are cheaper to buy than to grow." if womb == "belts" and ident in ("resist", "resource") else "")
 for ident, title, need in (("death", "Archon of Undeath, spectres", "Beyond Death"), ("crypt", "Gigantic minions, projectiles", "Strength of the Crypt"),
                            ("shepherd", "Minion splash, reservation", "Shepherd's Touch")):
     gear("belts", ident, title, CRAFTED, MINION, need)
@@ -221,9 +221,8 @@ def score(factors, nodes, taken):
         for stat, value in nodes[h]["stats"].items():
             total[stat] += value
         names.append(h)
-    result = 1 + total["additional_item_chance_%"] / 100
-    result *= 1 + 5 * total["5_additional_items_same_type_chance_%"] / 100
-    result *= ((1 + total["resource_cost_+%"] / 100) * (1 - total["consume_no_resource_chance_%"] / 100)) ** -.5     # Hiveblood is half of the cost
+    extra, five = total["additional_item_chance_%"] / 100, 5 * total["5_additional_items_same_type_chance_%"] / 100
+    result = ((1 + total["resource_cost_+%"] / 100) * (1 - total["consume_no_resource_chance_%"] / 100)) ** -.5     # Hiveblood is half of the cost
     if "@block_catalyst" in factors or "@block_base" in factors:
         blocks = sum(nodes[h]["stats"].get("display_item_cannot_be_base_type", 0) for h in names if nodes[h]["name"] != "Selectively Bred")
         result *= factors.get("@block_catalyst", factors.get("@block_base")) ** blocks
@@ -262,7 +261,9 @@ def score(factors, nodes, taken):
             result *= factor ** sum(stat in nodes[h]["stats"] for h in names)
     if any(f == "all" for f in factors.values()):
         result *= 1 if all_of else min(1, share)
-    return result * again * more * (1 if of is None else of)
+    # Nobody knows if extra items can bring extra items themselves, so a plan has to be good both ways.
+    times, plus = (1 + extra) * (1 + five) * more, extra + five + more
+    return result * again * math.sqrt(times * plus) * (1 if of is None else of)
 
 
 def paths(near, taken):
@@ -283,11 +284,21 @@ def plan(job):
     if need:
         goal = next(h for h, n in nodes.items() if n["name"] == need)
         first |= set(paths(near, first)[goal])
+    names = [n["name"] for n in nodes.values()]
+    rare = {name for name in names if names.count(name) == 1}
     states = defaultdict(dict)
     states[len(first) - 1][first] = score(factors, nodes, first)
     best, plans = {}, {}
     for count in range(len(first) - 1, most + 1):
-        kept = sorted(states.pop(count, {}).items(), key=lambda s: (-s[1], sorted(s[0])))[:BEAM]
+        ranked = sorted(states.pop(count, {}).items(), key=lambda s: (-s[1], sorted(s[0])))
+        # Some points only pay off together, so the best few with each special point stay in the race too.
+        kept, room = [], defaultdict(int)
+        for place, state in enumerate(ranked):
+            special = [h for h in state[0] if nodes[h]["name"] in rare]
+            if place < BEAM or any(room[h] < 3 for h in special):
+                kept.append(state)
+                for h in special:
+                    room[h] += 1
         for taken, value in kept:
             if count and value > best.get("value", 0) * (1 + 1e-9):
                 best = {"value": value, "taken": taken}
