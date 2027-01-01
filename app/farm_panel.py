@@ -6,17 +6,19 @@ Everything comes from farm_<method>.json, made by tools/build_farm.py.
 import functools
 import itertools
 import json
+import math
 import threading
 import time
 import tkinter as tk
 import traceback
 from pathlib import Path
 
-from . import icons, ninja
+from . import icons, ninja, paint
 from . import theme as t
 from .craft_planner import money
 from .widgets import DarkScrollbar
 
+ART = Path(__file__).with_name("tree_art")
 CACHE_DIR = Path(__file__).resolve().parent.parent / "data" / "cache"
 PRICES_FOR = 1800                           # seconds until prices are read again
 USUAL = {"currency": 15, "amulets": 15, "rings": 10, "belts": 10}      # points without the Breach atlas ones
@@ -28,8 +30,8 @@ FREE = "Genesis points are free to move, so change them whenever you farm someth
        "The quest gives 8 points, the Breach atlas 2 more for each womb, and 5 more for currency and amulets."
 CATALYSTS = ["%s Catalyst" % k for k in ("Flesh", "Neural", "Carapace", "Adaptive", "Reaver", "Sibilant", "Skittering", "Necrotic",
                                          "Xoph's", "Tul's", "Esh's", "Uul-Netol's", "Chayula's")]
-NEEDS = {"Flesh Flower": "Take it once you have killed Vruun.", "Tear Open the Rift": "Opens after you beat Xesht.",
-         "Sole Purpose": "Opens after you beat Xesht.", "Breeding Program": None, "Shape the Chains": "Pick Empower Rares. For more Hiveblood, pick Grow Quantity."}
+NEEDS = {"Flesh Flower": "Take it once you have killed Vruun.", "Tear Open the Rift": "Opens after you beat Xesht. Pick Minor Breach to save Breachstones.",
+         "Sole Purpose": "Opens after you beat Xesht. Pick Versatility: double damage beats half again as many skills.", "Breeding Program": None, "Shape the Chains": "Pick Empower Rares. For more Hiveblood, pick Grow Quantity."}
 
 
 METHODS = {"breach": "Breach", "delirium": "Delirium", "ritual": "Ritual"}
@@ -66,8 +68,8 @@ def pick_text(node, goal, price):
         known = [name for name in options if worth(name)]
         return "Pick %s, the cheapest today" % min(known, key=worth) if len(known) == len(options) else "Pick the cheapest one"
     if node[1].startswith("Blocks"):
-        return "Pick the one you want least: " + ", ".join(options)
-    return "Pick one: " + ", ".join(options)
+        return "Pick the one you want least."
+    return "Pick the one you want."
 
 
 def load_prices(ctx):
@@ -87,49 +89,130 @@ def load_prices(ctx):
     return price
 
 
-class TreeMap(tk.Canvas):
-    """One womb or the Breach atlas. Taken points are gold and carry their number."""
+def art(name):
+    return "%s\\%s.png" % (ART, name)
 
-    def __init__(self, parent):
-        super().__init__(parent, bg=t.PANEL, highlightthickness=0, bd=0, height=10, cursor="arrow")
-        self.tree, self.order, self.first, self.spots = None, [], 0, []
+
+def picked(node, told):
+    """The option that a text like "Pick Tainted, for the belts." names, or None."""
+    after = told.partition("Pick ")[2]
+    return next((name for name, _effect in sorted(node[5], key=lambda o: -len(o[0])) if after.startswith(name.rstrip("."))), None)
+
+
+def details(options):
+    """{option: what it does}, without what the name already says."""
+    same = len({effect for _name, effect in options}) == 1
+    return {name: "" if same or name.rstrip("s").casefold() in effect.casefold() and len(effect) < 50 else effect for name, effect in options}
+
+
+def bow(a, b, radius):
+    """Points on the part of a circle from a to b. radius: below 0 bends the other way, 0 is a straight line."""
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    far = math.hypot(dx, dy)
+    if not radius or not far:
+        return [a, b]
+    size = max(abs(radius), far / 2)
+    off = math.sqrt(size * size - far * far / 4) / far * (1 if radius < 0 else -1)
+    x, y = (a[0] + b[0]) / 2 - dy * off, (a[1] + b[1]) / 2 + dx * off
+    start, end = math.atan2(a[1] - y, a[0] - x), math.atan2(b[1] - y, b[0] - x)
+    turn = (end - start + math.pi) % math.tau - math.pi
+    return [(x + size * math.cos(start + turn * i / 12), y + size * math.sin(start + turn * i / 12)) for i in range(13)]
+
+
+class TreeMap(tk.Canvas):
+    """One womb or an atlas tree with the game's pictures. Taken points shine and carry their number."""
+    # what the game draws for a point: (frame, its width, the hole in it)
+    FRAMES = {"atlas": (("passive", 110, 72), ("notable", 150, 96), ("keystone", 217, 134)),
+              "genesis": (("passive", 89, 54), ("notable", 150, 84), ("notable", 150, 84))}
+
+    def __init__(self, parent, clicked=lambda _point: None):
+        super().__init__(parent, bg=t.BG, highlightthickness=0, bd=0, height=10, cursor="arrow")
+        self.tree, self.order, self.spots, self.picture, self.chosen = None, [], [], None, {}
         self.told = tk.Label(self, bg=t.RAISED, fg=t.TEXT, font=t.FONT_SMALL, justify="left", padx=8, pady=5, highlightthickness=1, highlightbackground=t.ACCENT)
         self.bind("<Motion>", self._point_at)
         self.bind("<Leave>", lambda _e: self.told.place_forget())
+        self.bind("<Button-1>", lambda e: (lambda h: h is not None and clicked(h))(self._near(e)))
 
-    def show(self, tree, order, width):
-        """order: node numbers in the order to take them. width: pixels to fill."""
-        self.tree, self.order = tree, order
+    def show(self, tree, order, width, method=None, chosen=None):
+        """order: node numbers in the order to take them. width: pixels to fill. method: whose atlas it is, None for a womb.
+        chosen: {node number: option} for points with something to choose."""
+        self.tree, self.order, self.chosen = tree, order, chosen or {}
         self.delete("all")
         self.told.place_forget()
-        nodes, pad = tree["nodes"], 18
+        nodes, kind = tree["nodes"], "atlas" if method else "genesis"
+        pad = max(20, width * .05)
         tall = max(n[3] for n in nodes) or 1
-        scale = min((width - 2 * pad) / 1000, (width * 1.05 - 2 * pad) / tall)
-        left = (width - 1000 * scale) / 2
-        self.configure(width=width, height=round(tall * scale + 2 * pad))
-        at = [(left + n[2] * scale, pad + n[3] * scale) for n in nodes]
-        number = {h: i for i, h in enumerate(order, 1)}
+        scale = (width - 2 * pad) / 1000
+        height = round(tall * scale + 2 * pad)
+        self.configure(width=width, height=height)
+        at = [(pad + n[2] * scale, pad + n[3] * scale) for n in nodes]
+        unit = max(scale * tree["unit"], .2)            # pixels for one of the game's, never too small to see
         taken = set(order) | {0}
-        for a, b in sorted(tree["links"], key=lambda ends: ends[0] in taken and ends[1] in taken):
-            on = a in taken and b in taken
-            self.create_line(*at[a], *at[b], fill=t.ACCENT if on else t.BORDER, width=2 if on else 1)
-        self.spots = []
-        for h, node in enumerate(nodes):
-            x, y = at[h]
-            size = (9 if node[4] else 7) if h in taken else (5 if node[4] else 3)
-            self.create_oval(x - size, y - size, x + size, y + size, fill=t.ACCENT if h in taken else t.RAISED if node[4] else t.BORDER,
-                             outline=t.TEXT if h in taken and node[4] else t.MUTED if node[4] else "")
-            if h in number:
-                self.create_text(x, y, text=number[h], fill=t.BG, font=("Segoe UI", -11, "bold"))
-            self.spots.append((x, y, h))
+        with paint.Painting(width, height, "#0b0a09") as p:
+            if "back" in tree:
+                x, y, wide = (v * scale for v in tree["back"])
+                p.picture(art("back_" + method), pad + x, pad + y, wide, light=2.1)
+            else:                                       # the Genesis Tree belongs to Breach
+                p.picture(art("back_breach"), width / 2, height / 2, 1.25 * max(width, height), light=1.3)
+            links = [(a in taken and b in taken, bow(at[a], at[b], bend * scale)) for (a, b), bend in zip(tree["links"], tree["bends"])]
+            for on, points in sorted(links, key=lambda link: link[0]):
+                if on:
+                    p.line(points, t.ACCENT, max(4, 26 * unit), 70)
+                    p.line(points, "#f6dfae", max(1.6, 9 * unit))
+                else:
+                    p.line(points, "#6d6650", max(1, 7 * unit))
+            for h, node in enumerate(nodes):
+                on = h in taken
+                name, frame, hole = self.FRAMES[kind][node[4]]
+                if not h and method:
+                    p.picture(art("start_" + method), *at[h], 120 * unit)
+                    continue
+                p.circle(*at[h], (hole + 10) * unit, "#0b0a09")
+                if node[6]:
+                    p.picture(art(node[6]), *at[h], (hole + 8) * unit, light=1.1 if on else .45, round_=True)
+                p.picture(art("%s_%s_%s" % (kind, name, "allocated" if on else "unallocated")), *at[h], frame * unit)
+            marks = []
+            size = max(13, min(18, 62 * unit))
+            for i, h in enumerate(order, 1):
+                out = self.FRAMES[kind][nodes[h][4]][1] * unit * .36
+                x, y = min(width - size / 2, at[h][0] + out), min(height - size / 2, at[h][1] + out)
+                p.circle(x, y, size + 2, t.ACCENT)
+                p.circle(x, y, size, "#14110f")
+                marks.append((x, y, i))
+            self.picture = p.photo(self)
+        self.create_image(0, 0, image=self.picture, anchor="nw")
+        for x, y, i in marks:
+            self.create_text(x, y, text=i, fill=t.TEXT, font=("Segoe UI", -round(size * .72), "bold"))
+        for h, option in self.chosen.items():
+            if h in taken and option:
+                out = self.FRAMES[kind][nodes[h][4]][1] * unit / 2 + 9
+                others = [(x - 10, y - 10, x + 20, y + 20) for i, (x, y) in enumerate(at) if i != h]
+                words = self.create_text(*at[h], text=option.rstrip("."), fill=t.GOOD, font=("Segoe UI", -11, "bold"))
+                left, top, right, bottom = self.bbox(words)
+                aside = max(6 - left, 0) + min(width - 6 - right, 0)
+
+                def covers(down):
+                    return sum(max(0, min(x2, right + aside) - max(x1, left + aside)) * max(0, min(y2, bottom + down) - max(y1, top + down)) for x1, y1, x2, y2 in others) \
+                        + 9999 * (bottom + down > height or top + down < 0) + 4 * (abs(down) - out)
+                self.move(words, aside, min((out, -out, out + 24, -out - 24), key=covers))     # below the point, unless that hides others
+                box = self.bbox(words)
+                self.tag_lower(self.create_rectangle(box[0] - 4, box[1], box[2] + 4, box[3], fill="#14110f", outline=t.BORDER), words)
+        self.spots = [(x, y, h) for h, (x, y) in enumerate(at)]
+        self.reach = max(14, 60 * unit)
+
+    def _near(self, event):
+        near = min(self.spots, key=lambda s: (s[0] - event.x) ** 2 + (s[1] - event.y) ** 2, default=None)
+        return near[2] if near and math.hypot(near[0] - event.x, near[1] - event.y) <= self.reach else None
 
     def _point_at(self, event):
-        near = min(self.spots, key=lambda s: (s[0] - event.x) ** 2 + (s[1] - event.y) ** 2, default=None)
-        if not near or (near[0] - event.x) ** 2 + (near[1] - event.y) ** 2 > 200:
+        h = self._near(event)
+        if not h:
             return self.told.place_forget()
-        name, text, _x, _y, _big, options = self.tree["nodes"][near[2]]
-        width = self.winfo_width()
-        self.told.configure(text="\n".join([name] + ([text] if text else []) + ["- " + option for option, _told in options]), wraplength=int(width * .55))
+        near, node, width = self.spots[h], self.tree["nodes"][h], self.winfo_width()
+        lines, effects = [node[0]] + ([node[1]] if node[1] else []), details(node[5])
+        for option, _told in node[5]:
+            lines.append(("\N{CHECK MARK} " if option == self.chosen.get(h) else "\N{BULLET} ") + option.rstrip(".") + (": " + effects[option] if effects[option] else ""))
+        self.told.configure(text="\n".join(lines), wraplength=int(width * .6))
         self.told.update_idletasks()
         w, h = self.told.winfo_reqwidth(), self.told.winfo_reqheight()
         self.told.place(x=max(0, min(near[0] - w / 2, width - w)), y=near[1] + 14 if near[1] + 14 + h < self.winfo_height() else max(0, near[1] - 14 - h))
@@ -281,6 +364,10 @@ class FarmPanel(tk.Frame):
                             "number": dict(foreground=t.ACCENT, font=t.FONT_BOLD), "line": dict(lmargin2=48), "good": dict(foreground=t.GOOD)}.items():
             self.text.tag_configure(name, **style)
         self.text.tag_configure("number", tabs=(48,))
+        self.text.tag_configure("option", foreground=t.MUTED, font=t.FONT_SMALL, lmargin1=48, lmargin2=66)
+        self.text.tag_configure("chosen", foreground=t.TEXT)
+        self.text.tag_bind("option", "<Enter>", lambda _e: self.text.configure(cursor="hand2"))
+        self.text.tag_bind("option", "<Leave>", lambda _e: self.text.configure(cursor="arrow"))
         self.map = None
         self.text.bind("<Configure>", self._resized)
         self.bind("<Map>", lambda e: self._refresh_prices() if e.widget is self else None)
@@ -382,12 +469,14 @@ class FarmPanel(tk.Frame):
     def _put(self, text, tag=""):
         self.text.insert("end", text, tag)
 
-    def _draw(self, tree, order):
-        self.map = TreeMap(self.text)       # emptying the text destroyed the last one
+    def _draw(self, tree, order, pick, method=None):
+        """pick(node): what to say about a point. It may name the best option."""
+        chosen = {h: self._option(node, pick(node)) for h, node in enumerate(tree["nodes"]) if node[5]}
+        self.map = TreeMap(self.text, self._go_to)          # emptying the text destroyed the last one
         self.map.bind("<MouseWheel>", lambda e: self.text.yview_scroll(-3 if e.delta > 0 else 3, "units"))
-        self.map.show(tree, order, max(240, self.text.winfo_width() - 6))
+        self.map.show(tree, order, max(240, self.text.winfo_width() - 6), method, chosen)
         self.text.window_create("end", window=self.map)
-        self._put("\nPoint at a circle to see what it does.\n", "small")
+        self._put("\nPoint at a circle to see what it does, or click it to find it in the list.\n", "small")
 
     def _prices(self, names):
         rows = [(name, self._money(name)) for name in names]
@@ -411,9 +500,11 @@ class FarmPanel(tk.Frame):
             self._put(goal["tip"] + "\n", "small")
         if goal["id"] in ("catalysts", "refined"):
             self._put(self._catalysts(), "small")
-        self._draw(womb, order)
+        def pick(node):
+            return pick_text(node, goal, self.price)
+        self._draw(womb, order, pick)
         self._put("Take these, in this order\n", "head")
-        self._steps(womb["nodes"], order, lambda node: pick_text(node, goal, self.price))
+        self._steps(womb["nodes"], order, pick)
         self._prices(goal["prices"])
         self._put("Good to know\n", "head")
         self._put(FREE.format(womb["gift"]) + "\n", "small")
@@ -438,28 +529,63 @@ class FarmPanel(tk.Frame):
 
     def _steps(self, nodes, order, pick):
         number = 1
+        self._marks = {}
         for name, same in itertools.groupby(order, key=lambda h: (nodes[h][0], nodes[h][1])):
-            count = len(list(same))
+            same = list(same)
+            count = len(same)
+            self._marks.update(dict.fromkeys(same, "step%d" % number))
+            self.text.mark_set("step%d" % number, "end-1c")
+            self.text.mark_gravity("step%d" % number, "left")
             last = number + count - 1
             self._put("%s\t" % (number if count == 1 else "%d-%d" % (number, last)), "number")
             self._put(name[0] + "\n", "bold")
             if name[1]:
                 self._put(name[1] + ("  (each)" if count > 1 else "") + "\n", "step")
-            told = pick(nodes[order[last - 1]])
+            node = nodes[order[last - 1]]
+            told = pick(node)
             if told:
                 self._put(told + "\n", "pick")
+            self._choices(node, told)
             number = last + 1
+
+    # -- points with something to choose
+
+    def _option_key(self, node):
+        return "/".join((self.method, self.womb if self.breach and self.page == "atlas" else self.goal["id"], node[0]))
+
+    def _option(self, node, told):
+        """The option taken in a point: the one you clicked, else the one we would pick."""
+        own = self.saved.get("options")
+        own = own.get(self._option_key(node)) if isinstance(own, dict) else None
+        return own if own in [name for name, _effect in node[5]] else picked(node, told)
+
+    def set_option(self, node, option, told):
+        self._keep("options", None if option == picked(node, told) else option, self._option_key(node))
+        self.show(keep_place=True)
+
+    def _choices(self, node, told):
+        chosen, best, effects = self._option(node, told), picked(node, told), details(node[5])
+        for i, (name, _effect) in enumerate(node[5]):
+            on, link = name == chosen, "option %s %d" % (node[0], i)
+            words = name.rstrip(".") + (": " + effects[name] if effects[name] else "") + ("  (our pick)" if name == best and not on else "")
+            self._put(("\N{FISHEYE} " if on else "\N{WHITE CIRCLE} ") + words + "\n", ("option", "chosen", link) if on else ("option", link))
+            self.text.tag_bind(link, "<Button-1>", lambda _e, n=name: self.set_option(node, n, told))
+
+    def _go_to(self, point):
+        mark = getattr(self, "_marks", {}).get(point)
+        if mark:
+            self.text.yview(mark)
 
     def _atlas(self):
         tree, plan = self.data["atlas"], self.data["atlas"]["orders"][self.womb]
         order = plan["order"][:self.points]
         title = "Breachstones" if self.womb == "breachstone" else self.data["wombs"][self.womb]["title"].lower()
         self._put(WARNING + "\n", "warn")
-        self._draw(tree, order)
-        self._put("Best order for %s\n" % title, "head")
 
         def pick(node):
-            return "Pick " + plan["fruit"] if node[0] == "Breeding Program" else NEEDS.get(node[0]) or ("Pick one: " + ", ".join(o[0] for o in node[5]) if node[5] else "")
+            return "Pick " + plan["fruit"] if node[0] == "Breeding Program" else NEEDS.get(node[0]) or ""
+        self._draw(tree, order, pick, "breach")
+        self._put("Best order for %s\n" % title, "head")
         self._steps(tree["nodes"], order, pick)
         self._put("The order is our choice from what each point does and what Breach guides agree on.\n", "small")
 
@@ -483,11 +609,11 @@ class FarmPanel(tk.Frame):
         order = goal["ancient" if take else "order"]
         self._put(goal["tip"] + "\n", "small")
         self._put(WARNING + "\n", "warn")
-        self._draw(tree, order[:self.points])
-        self._put("Take these, in this order\n", "head")
 
         def pick(node):
             return why if node[0] == FEARS else " ".join(t for t in (tree["opens"].get(node[0]), picks.get(node[0])) if t)
+        self._draw(tree, order[:self.points], pick, self.method)
+        self._put("Take these, in this order\n", "head")
         self._steps(tree["nodes"], order[:self.points], pick)
         if not take and self.method == "delirium":
             self._put("Leave this one out\n", "head")
