@@ -48,6 +48,7 @@ Panels must work at 420x640 and when resized, and must be constructible in tests
 - Nodes are [name, text, x, y, kind, options, picture]; `bends` has the curve of each link and `back` the place of the background.
   paint.py draws them with GDI+. Pictures: app/tree_art, made by tools/build_tree_art.py (add the method's name there).
 - A new method with an atlas tree needs its file in the form of farm_delirium.json, a name in farm_panel.METHODS and its pages in PAGES.
+  `drops` ([[name, where it comes from]]) in that file fills a "drops" page with live prices.
 
 ## Pictures and tray
 - `ctx.icons` (app/icons.py, Tk thread only): `get(item name, size=None)` and `unit("10 div")` return a PhotoImage that fills in

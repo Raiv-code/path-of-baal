@@ -37,10 +37,10 @@ divine, white under 0.2, yellow under 1, orange from 1 divine; the most valuable
 presses nothing in the game, and no picture is saved or sent anywhere. The slots that take any item get no price. The prices
 don't show up in screenshots, recordings or streams. It needs Windows 10 version 2004 or newer to work best.
 
-The **Farm** tab has Breach, Delirium and Ritual: choose what you want to farm and how many points you have, and it shows which points to
+The **Farm** tab has Breach, Delirium, Ritual and Abyss: choose what you want to farm and how many points you have, and it shows which points to
 take and in which order, on the Genesis Tree and on the atlas,
-drawn with the game's own pictures. Where a point lets you choose something, it shows every option and what we would pick; click another one to keep it. Delirium and Ritual also have a page about tablets and maps, and Ritual shows which
-rewards are worth your Tribute at today's prices. The game doesn't
+drawn with the game's own pictures. Where a point lets you choose something, it shows every option and what we would pick; click another one to keep it. Delirium, Ritual and Abyss also have a page about tablets and maps. Ritual shows which
+rewards are worth your Tribute at today's prices, and Abyss what every drop sells for. The game doesn't
 publish drop chances, so the orders are worked out from what each point does and from what guides agree on.
 
 The **Craft** tab plans an item: pick a base, where you are in the game and the stats you want, then tick off the steps.

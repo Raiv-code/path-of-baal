@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from app import farm_panel  # noqa: E402
+from app import farm_panel, icons  # noqa: E402
 from app.config import Config  # noqa: E402
 
 PRICES = {"Divine Orb": 350.0, "Breachstone": 330.0, "Breach Splinter": 0.8, "Tul's Catalyst": 5.0, "Refined Tul's Catalyst": 90.0}
@@ -86,7 +86,7 @@ class Data(unittest.TestCase):
                 self.assertTrue(self.connected(tree, goal["ancient"]), goal["id"])
 
     def test_pictures_and_choices(self):
-        trees = [farm_panel.data("breach")["atlas"], farm_panel.data("delirium"), farm_panel.data("ritual"), *farm_panel.data("breach")["wombs"].values()]
+        trees = [farm_panel.data("breach")["atlas"], farm_panel.data("delirium"), farm_panel.data("ritual"), farm_panel.data("abyss"), *farm_panel.data("breach")["wombs"].values()]
         for tree in trees:
             self.assertEqual(len(tree["links"]), len(tree["bends"]))
             for node in tree["nodes"]:
@@ -94,7 +94,7 @@ class Data(unittest.TestCase):
                 if node[4] == 2 and node[1]:
                     self.assertGreater(len(node[5]), 1, node[0])        # something to choose, and what each does
                     self.assertTrue(all(effect for _name, effect in node[5]), node[0])
-        for method in ("breach", "delirium", "ritual"):
+        for method in farm_panel.METHODS:
             for name in ("back_", "start_"):
                 self.assertTrue((farm_panel.ART / (name + method + ".png")).is_file())
         for kind, frames in farm_panel.TreeMap.FRAMES.items():
@@ -142,6 +142,33 @@ class Data(unittest.TestCase):
             for _name, chance in goal.get("kill", {}).get("drops", []):
                 self.assertTrue(0 < chance <= 1)
         self.assertFalse([name for name, _cost in tree["favours"] if "Chaotic" in name])      # can't be found since 1.0
+
+    def test_abyss(self):
+        tree = farm_panel.data("abyss")
+        names = [n[0] for n in tree["nodes"]]
+        self.assertTrue(set(tree["opens"]) <= set(names))
+        self.assertTrue(all(node[1] for node in tree["nodes"][1:]))
+        for goal in tree["goals"]:
+            self.assertEqual(sorted(goal["order"]), list(range(1, 36)), goal["id"])
+            self.assertTrue(self.connected(tree, goal["order"]), goal["id"])
+            self.assertTrue(goal["tablets"] and goal["maps"] and goal["prices"])
+            self.assertEqual({n[0] for n in tree["nodes"] if n[5]}, set(goal["picks"]))
+            for name, told in goal["picks"].items():
+                self.assertTrue(farm_panel.picked(next(n for n in tree["nodes"] if n[0] == name), told), (goal["id"], told))
+            for place, h in enumerate(goal["order"], 1):    # nothing that is locked before you can have closed the Wounds
+                told = tree["opens"].get(names[h], "")
+                self.assertTrue(place >= (8 if "Northern" in told else 16 if told else 1), (goal["id"], names[h]))
+        picks = {g["id"]: g["picks"] for g in tree["goals"]}
+        for ident in ("invitations", "vessel"):             # Ulaman's maps never have the bosses that drop it
+            self.assertTrue(picks[ident]["Balance of Power"].startswith("Pick Amanamu"))
+        self.assertTrue(picks["chests"]["Balance of Power"].startswith("Pick Ulaman"))
+
+    def test_every_item_has_a_picture(self):
+        for method in farm_panel.METHODS:
+            tree = farm_panel.data(method)
+            goals = tree.get("goals") or [g for womb in tree["wombs"].values() for g in womb["goals"]]
+            for name in {n for g in goals for n in g["prices"]} | {d[0] for d in tree.get("drops", [])}:
+                self.assertTrue(icons.item_picture(name, rarity="Unique"), (method, name))
 
 
 class Picks(unittest.TestCase):
@@ -267,6 +294,28 @@ class Panel(unittest.TestCase):
             again.set_page(page)
             self.assertTrue(again.row.winfo_manager())
             self.assertEqual(bool(again.womb_row.winfo_manager()), method == "breach")
+
+    def test_abyss_pages(self):
+        self.panel.set_method("abyss")
+        for prices in ({}.get, PRICES.get):
+            self.panel._priced(prices)
+            for page in ("atlas", "maps"):
+                self.panel.set_page(page)
+                for goal in farm_panel.data("abyss")["goals"]:
+                    self.panel.set_goal(goal["id"])
+                    self.assertGreater(len(self.told()), 200)
+                    self.assertNotIn("Leave this one out", self.told())
+        self.panel.set_page("drops")
+        self.assertFalse(self.panel.row.winfo_manager())
+        self.assertIn("There are no prices right now", self.told())
+        self.panel._priced({"Divine Orb": 340, "Omen of Light": 6800, "Ancient Jawbone": 3400, "Preserved Collarbone": 24, "Omen of the Liege": 1.6}.get)
+        text = self.told()
+        places = [text.index(part) for part in ("Sell these", "Omen of Light", "Ancient Jawbone", "Worth selling", "Preserved Collarbone", "Use these yourself", "Omen of the Liege")]
+        self.assertEqual(places, sorted(places))
+        again = self.made()
+        self.assertEqual((again.method, again.page), ("abyss", "drops"))
+        again.set_page("maps")
+        self.assertTrue(again.row.winfo_manager())
 
     def test_choosing_an_option(self):
         self.panel.set_method("breach")
