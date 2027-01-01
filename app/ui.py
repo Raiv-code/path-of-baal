@@ -64,8 +64,8 @@ class App:
         self.frame = Frame(root, self._scale)
         self._build()
         root.update_idletasks()
-        around = 2 * self.frame.border
-        self._min = (max(int(340 * self._scale), self._bar.winfo_reqwidth()) + around, int(360 * self._scale) + around)
+        self._min = (max(int(340 * self._scale), self._bar.winfo_reqwidth()) + 2 * self.frame.side,
+                     int(360 * self._scale) + self.frame.head + self.frame.foot)
         self._restore_geometry()
         config.on_error = lambda message: self.post(lambda: self.set_status(message, error=True))
         for name in PANELS:
@@ -339,11 +339,9 @@ class App:
                 break
 
     def _build(self):
-        shell, reach = self.frame.inside, self.frame.reach
+        shell = self.frame.inside
         bar = tk.Frame(shell, bg=t.PANEL)
         bar.pack(fill="x")
-        for side in ("left", "right"):      # room for the frame's corners
-            tk.Frame(bar, bg=t.PANEL, width=reach, height=reach).pack(side=side)
         tk.Frame(shell, bg=t.BORDER, height=1).pack(fill="x")
         flat = dict(bg=t.PANEL, fg=t.MUTED, activebackground=t.RAISED, padx=int(6 * self._scale))
         for name in TITLES:
@@ -352,23 +350,22 @@ class App:
             self.tabs[name] = tab
         button(bar, "Quit", self.close, **flat).pack(side="right")
         button(bar, "Hide", self.hide, **flat).pack(side="right")
-        for handle in (bar, *bar.winfo_children(), *self.frame.strips.values(), *self.frame.corners.values()):
+        for handle in (bar, *bar.winfo_children(), *self.frame.strips.values()):
             if not isinstance(handle, tk.Button):
                 handle.bind("<ButtonPress-1>", self._drag_start)
                 handle.bind("<B1-Motion>", self._drag_move)
                 handle.bind("<ButtonRelease-1>", self._drag_end)
         self._bar = bar
-        bar.bind("<Configure>", lambda e: self._fit_bar(e.width - 2 * reach))
+        bar.bind("<Configure>", lambda e: self._fit_bar(e.width))
 
         foot = tk.Frame(shell, bg=t.PANEL)
         foot.pack(side="bottom", fill="x")
-        for side in ("left", "right"):
-            tk.Frame(foot, bg=t.PANEL, width=reach, height=reach).pack(side=side, anchor="s")
-        grip = self.frame.corners["se"]
-        grip.configure(cursor="size_nw_se")
-        grip.bind("<B1-Motion>", self._resize_move)
-        grip.bind("<ButtonRelease-1>", self._drag_end)
-        self._grip = grip
+        for name in ("bottom", "right"):    # the statue at the bottom right changes the size
+            strip = self.frame.strips[name]
+            strip.tag_bind("grip", "<Enter>", lambda _e, s=strip: s.configure(cursor="size_nw_se"))
+            strip.tag_bind("grip", "<Leave>", lambda _e, s=strip: s.configure(cursor=""))
+            strip.bind("<ButtonPress-1>", lambda e, s=strip: self._drag_start(e, "grip" in s.gettags("current")))
+            strip.bind("<B1-Motion>", lambda e: (self._resize_move if self._sizing else self._drag_move)(e))
         self.update_button = button(foot, "", self.install_update, bg=t.ACCENT, fg=t.BG, font=t.FONT_SMALL, pady=1)
         self.status = tk.Label(foot, text="", bg=t.PANEL, fg=t.MUTED, font=t.FONT_SMALL, anchor="w", justify="left")
         self.status.pack(side="left", fill="x", expand=True, padx=2, pady=3)
@@ -486,13 +483,15 @@ class App:
         match = re.fullmatch(r"(\d+)x(\d+)\+(-?\d+)\+(-?\d+)", str(self.config.get("geometry", "")))
         if match:
             width, height, x, y = map(int, match.groups())
-            if not self.config.get("framed"):       # saved before the frame existed: keep the same room inside
-                width, height = width + 2 * self.frame.border, height + 2 * self.frame.border
+            if self.config.get("framed") != 2:      # saved with a thinner frame, or none: the page keeps its size and place
+                had = self.frame.edge if self.config.get("framed") else 0
+                x, y = x - self.frame.side + had, y - self.frame.head + had
+                width, height = width + 2 * (self.frame.side - had), height + self.frame.head + self.frame.foot - 2 * had
         else:
-            width, height, x, y = int(420 * self._scale), int(640 * self._scale), 40, 80
+            width, height, x, y = int(480 * self._scale), int(680 * self._scale), 40, 80
         self._place(x, y, width, height)
-        if not self.config.get("framed"):
-            self.config.set("framed", True)
+        if self.config.get("framed") != 2:
+            self.config.set("framed", 2)
             self._save_geometry()
 
     def _save_geometry(self):
@@ -501,7 +500,8 @@ class App:
         if value != self.config.get("geometry"):
             self.config.set("geometry", value)
 
-    def _drag_start(self, event):
+    def _drag_start(self, event, sizing=False):
+        self._sizing = sizing
         self._drag = (event.x_root, event.y_root, *self._rect())
 
     def _drag_move(self, event):
