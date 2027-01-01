@@ -24,7 +24,10 @@ STONE = "Breachstones have no points of their own. 300 Breach Splinters combine 
         "which you grow in the Breachstone womb for Hiveblood. A lower level Wombgift costs less Hiveblood."
 WARNING = "Atlas points can't be taken back, so take them in this order. Only the pick inside a point can be changed."
 FREE = "Genesis points are free to move, so change them whenever you farm something else. " \
-       "If a point is still locked, grow a few more {}s first."
+       "If a point is still locked, grow a few more {}s first. " \
+       "The quest gives 8 points, the Breach atlas 2 more for each womb, and 5 more for currency and amulets."
+CATALYSTS = ["%s Catalyst" % k for k in ("Flesh", "Neural", "Carapace", "Adaptive", "Reaver", "Sibilant", "Skittering", "Necrotic",
+                                         "Xoph's", "Tul's", "Esh's", "Uul-Netol's", "Chayula's")]
 NEEDS = {"Flesh Flower": "Take it once you have killed Vruun.", "Tear Open the Rift": "Opens after you beat Xesht.",
          "Sole Purpose": "Opens after you beat Xesht.", "Breeding Program": None, "Shape the Chains": "Pick Empower Rares. For more Hiveblood, pick Grow Quantity."}
 
@@ -399,6 +402,8 @@ class FarmPanel(tk.Frame):
             self._put("This needs at least %d points. You have %d.\n" % (len(order), self.points), "warn")
         if goal["tip"]:
             self._put(goal["tip"] + "\n", "small")
+        if goal["id"] in ("catalysts", "refined"):
+            self._put(self._catalysts(), "small")
         self._draw(womb, order)
         self._put("Take these, in this order\n", "head")
         self._steps(womb["nodes"], order, lambda node: pick_text(node, goal, self.price))
@@ -408,6 +413,21 @@ class FarmPanel(tk.Frame):
         if not goal["prices"] and self.womb != "currency":
             self._put("There's no price list for these. Check a finished one with the price key.\n", "small")
         self._put("The effects come from the game's data. The game doesn't say how likely each drop is, so the order is our best estimate.\n", "small")
+
+    def _catalysts(self):
+        """Which of the two Catalyst setups pays more at today's prices."""
+        pairs = [(self.price(k), self.price("Refined " + k), k) for k in CATALYSTS]
+        pairs = [p for p in pairs if p[0] and p[1]]
+        if len(pairs) < 10:
+            return ""
+        normal, refined = (sum(p[i] for p in pairs) / len(pairs) for i in (0, 1))
+        # the Refined points cost points that would grow more Catalysts, so they have to sell for this many times as much
+        better = "Refined Catalysts" if refined / normal > (3.5 if self.points >= 10 else 5) else "Catalysts"
+        text = "Today a Refined one sells for %.1f times a normal one on average, so the %s setup should earn more.\n" % (refined / normal, better)
+        top = max(pairs, key=lambda p: p[1])
+        if top[1] > refined * len(pairs) / 2:
+            text += "Most of that is Refined %s, so expect long dry spells.\n" % top[2]
+        return text
 
     def _steps(self, nodes, order, pick):
         number = 1
