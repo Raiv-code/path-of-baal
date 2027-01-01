@@ -1,4 +1,4 @@
-"""Rebuilds app/farm_breach.json (the Genesis Tree and the Breach atlas tree), farm_delirium.json and farm_ritual.json, with the best points for each thing to farm.
+"""Rebuilds app/farm_breach.json (the Genesis Tree and the Breach atlas tree), farm_delirium.json, farm_ritual.json and farm_abyss.json, with the best points for each thing to farm.
 Usage: python tools/build_farm.py BrequelTree.min.json Atlas.min.json
 Both come from https://repoe-fork.github.io/poe2/passive_skill_trees/ (the game's own data; Brequel is its name for the Genesis Tree).
 
@@ -367,6 +367,10 @@ def packed(nodes, near, start):
 BACK = 2675         # how wide the game draws a background, measured
 
 
+TIER_5 = {"Armaments of Evil: Double Desecration": "Tier 5 Rare Equipment dropped by Abyssal monsters has a 10% chance for 2 Desecrated Modifiers",       # no text in the data, only numbers
+          "Armaments of Evil: Sockets": "Tier 5 Rare Equipment dropped by Abyssal monsters has the most sockets it can have"}
+
+
 def atlas_tree(atlas, name):
     """The points of one mechanic, with the game's own text."""
     def text(p):
@@ -374,7 +378,9 @@ def atlas_tree(atlas, name):
             return "100% increased chance to find {} Rituals. 20% increased chance for the Queen's Ritual".format(p["name"].split(": ")[1])
         if p["name"] == "Tear Open the Rift: Minor Breach":
             return "Doesn't use an additional Breachstone"
-        return re.sub(r"\[(?:[^\]|]*\|)?([^\]]*)\]", r"\1", ". ".join(p["stat_text"])).replace("\nThe Queen", ". The Queen").replace("\n", " ").replace(":. ", ": ").replace(": - ", ": ").replace(" - ", ", ")
+        if p["name"] in TIER_5:
+            return TIER_5[p["name"]]
+        return re.sub(r"\[(?:[^\]|]*\|)?([^\]]*)\]", r"\1", ". ".join(p["stat_text"])).replace("\nThe Queen", ". The Queen").replace("\n25%", ". 25%").replace("\n", " ").replace(":. ", ": ").replace(": - ", ": ").replace(" - ", ", ")
     nodes, near = tree(atlas, lambda p: (p.get("atlas_subtree") or {}).get("id") == name or p["id"].startswith("Atlas%sNotable" % name), text)
     return nodes, near
 
@@ -595,19 +601,121 @@ def best_order(job):
     return order
 
 
-def ritual(atlas):
-    nodes, near = atlas_tree(atlas, "Ritual")
+def with_orders(atlas, name, goals, from_point, **more):
+    """A method's atlas tree, with the best order for each goal."""
+    nodes, near = atlas_tree(atlas, name)
     start = next(h for h, n in nodes.items() if n["id"].endswith("Start"))
-    data, number = atlas_packed(atlas, "Ritual", nodes, near, start)
-    data.update(title="Ritual", opens={**RITE, **BODACH}, goals=[], favours=RITUAL_OMENS,
-                note="Fastest points: 5 Call of the Shadows open the Bodach, and each kill gives 3. The maps around Caer Tarth give 1 each, and the quest gives books with more.")
-    different = {tuple(sorted(goal["worth"].items())): None for goal in RITUAL}
-    with Pool(3) as pool:                                   # each one takes about 300 MB
-        orders = dict(zip(different, pool.map(best_order, [(nodes, near, start, dict(worth), OPENS_AT) for worth in different], 1)))
-    for goal in RITUAL:
+    data, number = atlas_packed(atlas, name, nodes, near, start)
+    data.update(goals=[], **more)
+    different = {tuple(sorted(goal["worth"].items())): None for goal in goals}
+    with Pool(3) as pool:                                   # each one can take about 300 MB
+        orders = dict(zip(different, pool.map(best_order, [(nodes, near, start, dict(worth), from_point) for worth in different], 1)))
+    for goal in goals:
         order = orders[tuple(sorted(goal["worth"].items()))]
         data["goals"].append({**{k: v for k, v in goal.items() if k != "worth"}, "order": [number[h] for h in order]})
     return data
+
+
+def ritual(atlas):
+    return with_orders(atlas, "Ritual", RITUAL, OPENS_AT, title="Ritual", opens={**RITE, **BODACH}, favours=RITUAL_OMENS,
+                       note="Fastest points: 5 Call of the Shadows open the Bodach, and each kill gives 3. The maps around Caer Tarth give 1 each, and the quest gives books with more.")
+
+
+# ---------------------------------------------------------------- Abyss
+
+SWARM, IRE, SURFACE, RUPTURE, UNHOLY, BLOOD = "Stir the Swarm", "Abyssal Ire", "Close to the Surface", "Sprawling Rupture", "Unholy Influence", "Dark Bloodlines"
+UNDEATH, BALANCE, VILE, RELICS, WELL, BELOW = "Shadow of Undeath", "Balance of Power", "Vile Treasures", "Ghastly Relics", "Blessing of the Source", "From Below"
+DEPTHS, PIT, AVERSIONS, BONES, EVIL, WAR = "Dark Depths", "Lord of the Pit", "Strange Aversions", "Rotting Bones", "Armaments of Evil", "Endless War"
+NORTH = {name: "Opens after you close the Northern Abyssal Wounds." for name in (UNHOLY, BLOOD, UNDEATH, WELL, EVIL)}
+SOUTH = {name: "Opens after you close the Southern Abyssal Wounds." for name in (SWARM, WAR)}
+# The quest closes the Northern Wounds first, the Southern ones after that. How many points you have by then is an estimate.
+WOUNDS_AT = {**dict.fromkeys(NORTH, 8), **dict.fromkeys(SOUTH, 16)}
+
+# How much more each point brings, in %. Estimates, from what the game says a point does and what guides agree on.
+DEEP = {"small": 6, SURFACE: 25, UNHOLY: 15, BELOW: 5, DEPTHS: 6, RUPTURE: 4, BLOOD: 5, PIT: 8, BALANCE: 8, IRE: 3, AVERSIONS: 1, BONES: 3, RELICS: 2, UNDEATH: 2, SWARM: 2, WAR: 2, WELL: 0, EVIL: 1, VILE: 3}
+LICH = {**DEEP, VILE: 50, UNHOLY: 30, PIT: 10, RUPTURE: 6, BALANCE: 12}
+GAZE = {**DEEP, VILE: 50, "small": 8, SURFACE: 8, UNHOLY: 6, IRE: 5}
+BOSS = {**DEEP, IRE: 100, BALANCE: 60, "small": 7, SURFACE: 5, VILE: 10, UNHOLY: 5}
+PITS = {**DEEP, "small": 2, BELOW: 25, DEPTHS: 30, RELICS: 10, PIT: 12, SURFACE: 5, UNHOLY: 4}
+COFFER = {**PITS, AVERSIONS: 25, BALANCE: 35}
+BONE = {**PITS, BONES: 25, AVERSIONS: 1, BALANCE: 2}
+EXILE = {**DEEP, "small": 1, UNDEATH: 50, PIT: 25, BELOW: 15, DEPTHS: 18, WELL: 5, SURFACE: 2, UNHOLY: 3, VILE: 2, BALANCE: 1, RUPTURE: 2}
+MIX = {**DEEP, "small": 4, VILE: 30, BELOW: 15, DEPTHS: 18, UNHOLY: 20, SURFACE: 15, PIT: 12, BALANCE: 15, AVERSIONS: 8, IRE: 8, BONES: 8, RUPTURE: 8}
+
+MORE_DEPTHS = ["Abysses have % increased chance to lead to an Abyssal Depths", "take it when it costs the same as a plain tablet"]
+MORE_ABYSS, FOUR = ["Map contains an additional Abyss", "always works"], ["% chance to contain four additional Abysses", "the best one when it's cheap"]
+REWARDS = ["Abyss Pits are twice as likely to have Rewards", "two of these tablets and every closed pit should give a chest"]
+ABYSS_RARES, MODDED = ["2 to 3 additional Rare Monsters are spawned from Abysses", "more rares that can drop an Omen"], ["% increased chance for Abyssal Modifiers", "harder rares with more loot"]
+DESECRATED, FIND = ["% increased chance for Desecrated Currency", "more bones"], ["% increased Rarity of Items found in Map", "better loot from the chests"]
+PER_PIT = ["% increased Effectiveness for each closed Pit", "close the small pits first and the one with the best rare last"]
+CHEAP = "Cheap Abyss Tablets are enough here. Each one makes the Depths better once you have Close to the Surface, whatever is written on it."
+PLAY = ["Kill the monsters right where they stand, next to the green cracks. Don't drag others over, they don't count.",
+        "Kill every rare next to a crack. What comes out of the pit copies its rarity and modifiers.",
+        "Close every pit. Only the last one can open the way into the Abyssal Depths."]
+INSIDE = ["In the Depths, kill the last rare before you open the chests. It nearly always drops an Omen.", "Don't die in the Depths. You can't go back in."]
+SPLIT = "Ulaman's rares can split into copies. Each copy can drop its own loot, so kill them all."
+OUTSIDE = "Rares with Amanamu's Void stand in a dark cloud. Lure them out first: you can't hurt them from outside, and a kill outside the cloud can drop the good Omens."
+WAYSTONE = "The modifiers of your Waystone count in the Depths with Close to the Surface. Look for monster effectiveness and item rarity."
+TIER = "Pick Desecration. It works on every Tier 5 rare, the double one only on 1 in 10."
+AGITATE, SCATTER = "Pick Agitation. If the last pits kill you, use Proliferation.", "Pick Proliferation. It spreads the pits, so more of them open next to something good."
+ULAMAN, AMANAMU = "Pick Ulaman", "Pick Amanamu"
+
+
+def picks(faction, treasure="Omens", pit=AGITATE):
+    return {BALANCE: faction, VILE: "Pick %s." % treasure, PIT: pit, EVIL: TIER}
+
+
+EITHER = ULAMAN + ". A test of 150 maps found Amanamu just as good. Choose Amanamu if you also want Invitations."
+LIGHT = ["Omen of Light", "Omen of Abyssal Echoes", "Omen of Dextral Necromancy", "Omen of Sinistral Necromancy"]
+ANCIENT = ["Ancient Jawbone", "Ancient Collarbone", "Ancient Rib"]
+ABYSS = [
+    dict(id="omens", title="Omens of Light and Echoes", group="Omens and currency", worth=LICH, prices=LIGHT, picks=picks(EITHER),
+         tip="Nearly all of them come from the last rare of an Abyssal Depths, so open as many Depths as you can.", tablets=[MORE_DEPTHS, ABYSS_RARES, MODDED],
+         maps=[CHEAP, WAYSTONE] + PLAY + INSIDE + [SPLIT, "Omen of Light is rare. One in 20 maps is normal, so don't judge it after a few.", "Check that your loot filter shows Abyss Omens. Some hide them."]),
+    dict(id="chests", title="Currency chests", group="Omens and currency", worth=COFFER, prices=["Divine Orb", "Chaos Orb", "Exalted Orb"],
+         picks=picks(ULAMAN + ". With Strange Aversions only he has currency chests.", pit="Pick Proliferation. Pits that are too close can give one chest instead of two. Use Agitation if you want harder monsters."),
+         tip="Steady raw currency from closed pits. It needs less damage than the other Abyss farms.", tablets=[REWARDS, FOUR, MORE_ABYSS, FIND],
+         maps=["Item rarity on your gear and Waystones makes the chests better.", "With Ghastly Relics big chests become strongboxes. Use an Orb of Alchemy on them before you open them."] + PLAY),
+    dict(id="bones", title="Bones for desecrating", group="Omens and currency", worth=BONE, prices=ANCIENT + ["Preserved Cranium", "Preserved Collarbone"], picks=picks(ULAMAN + ", he is the easiest to kill."),
+         tip="Ancient bones are rare in maps. The Vessel of Kulemak drops one every time.", tablets=[DESECRATED, REWARDS, FOUR, MORE_ABYSS],
+         maps=["Ancient bones only drop at area level 75 and above.", "Preserved Jawbones and Ribs are cheap, so use them yourself."] + PLAY),
+    dict(id="eyes", title="Abyssal Eyes", group="Abyssal Depths", worth=GAZE, prices=["Tecrod's Gaze", "Ulaman's Gaze", "Amanamu's Gaze", "Kurgal's Gaze"], picks=picks(EITHER, "Eyes"),
+         tip="A jackpot. They only come from the big chest at the end of an Abyssal Depths.", tablets=[MORE_DEPTHS, MORE_ABYSS, FOUR], maps=[CHEAP, WAYSTONE] + PLAY + INSIDE),
+    dict(id="lineage", title="Lineage Supports", group="Abyssal Depths", worth=GAZE, prices=["Amanamu's Tithe", "Tecrod's Revenge", "Kurgal's Leash", "Kulemak's Dominion"], picks=picks(EITHER, "Lineage Supports"),
+         tip="They only come from the big chest at the end of an Abyssal Depths, and very rarely. Omens usually pay more.", tablets=[MORE_DEPTHS, MORE_ABYSS, FOUR], maps=[CHEAP, WAYSTONE] + PLAY + INSIDE),
+    dict(id="invitations", title="Kulemak's Invitation", group="Bosses", worth=BOSS, prices=["Kulemak's Invitation"] + LIGHT[:2],
+         picks=picks(AMANAMU + ". In a test, 77 of his maps gave 14 Invitations and 76 Ulaman maps gave none."),
+         tip="Tasgul and Vandroth always drop one. They wait at the end of some Abyssal Depths.", tablets=[MORE_DEPTHS, MORE_ABYSS, FOUR],
+         maps=["Use Tier 15 Waystones or better. Below area level 79 the bosses don't show up.", CHEAP] + PLAY[2:] +
+              ["With the full tree expect about one boss in 7 maps.", OUTSIDE, "Tasgul: stand close to him when he marks a ring around himself, and keep off the tracks of the stone balls.",
+               "Vandroth: nearly all his damage is cold, so bring 75% cold resistance."]),
+    dict(id="vessel", title="Vessel of Kulemak", group="Bosses", worth=BOSS, prices=["The Master's Reach"] + ANCIENT + ["Undying Hate", "Kulemak's Invitation"], picks=picks(AMANAMU + ", the one who leads to Invitations."),
+         tip="Every kill gives 3 Abyss points, so this is also the fastest way to finish the tree.", tablets=[MORE_DEPTHS, MORE_ABYSS, FOUR],
+         maps=["Put a Kulemak's Invitation in your inventory, go to the Well of Souls and choose Jump In.", "Open the fight yourself. Only the one who opens it gets the 3 points.",
+               "After the first kill, Take the Finger ends it. You keep the Ancient bone either way.",
+               "For The Master's Reach and Undying Hate, steal the power of a Lich three times and then Return the Finger. Each round is harder."],
+         kill=dict(name="The Vessel at full strength", cost=[["Kulemak's Invitation", 1]], drops=[["Ancient Collarbone", .39], ["Ancient Jawbone", .32], ["Ancient Rib", .29], ["The Master's Reach", .033], ["Grip of Kulemak", 1]])),
+    dict(id="exiles", title="Heart of the Well", group="Other", worth=EXILE, prices=["Heart of the Well"], picks=picks(ULAMAN + ", he is the easiest to kill.", pit=SCATTER),
+         tip="Rogue Exiles next to an Abyss can turn Lichborn, and those can drop the jewel.", tablets=[["Map contains an additional Rogue Exile", "the one that matters. It can be expensive"], FOUR, MORE_ABYSS, ABYSS_RARES],
+         maps=["Take the Rogue Exile points on the main atlas tree too: Fellow Outcasts and The Chosen Path.", "Only Exiles that spawn next to an Abyss can turn. Dragging one over does nothing.",
+               "The jewel's price depends on its modifiers, so use the price key on each one."] + PLAY[:1] + PLAY[2:]),
+    dict(id="everything", title="A bit of everything", group="Other", worth=MIX, prices=LIGHT[:2] + ANCIENT[:1] + ["Tecrod's Gaze", "Kulemak's Invitation"], picks=picks(ULAMAN + ", for the currency chests."),
+         tip="For normal mapping with an Abyss Tablet or two.", tablets=[MORE_ABYSS, FOUR, MORE_DEPTHS, REWARDS],
+         maps=["Two Abyss Tablets and one Delirium Tablet go well together. Run the fog first, then finish the Depths.", WAYSTONE] + PLAY + INSIDE),
+]
+LAST, TROVE, LICHES = "The last rare of a Depths", "The big chest at the end of a Depths", "Rares with a Lichborn modifier"
+ABYSS_DROPS = [*([name, LAST] for name in LIGHT), *([name, LICHES] for name in ("Omen of Putrefaction", "Omen of the Blackblooded", "Omen of the Sovereign", "Omen of the Liege")),
+               *([name, "Vessel of Kulemak, or a chest from area level 75"] for name in ANCIENT), ["Preserved Cranium", "Chests from pits"], ["Preserved Collarbone", "Chests from pits"],
+               ["Preserved Rib", "Chests from pits"], ["Preserved Jawbone", "Chests from pits"], ["Gnawed Rib", "Chests up to area level 64"], ["Gnawed Collarbone", "Chests up to area level 64"], ["Gnawed Jawbone", "Chests up to area level 64"],
+               *([name, TROVE] for name in ("Tecrod's Gaze", "Ulaman's Gaze", "Amanamu's Gaze", "Kurgal's Gaze", "Amanamu's Tithe", "Tecrod's Revenge", "Kurgal's Leash", "Kulemak's Dominion")),
+               ["Kulemak's Invitation", "Tasgul and Vandroth"], ["Essence of the Abyss", "Essence monsters next to an Abyss"], ["Heart of the Well", "Lichborn Rogue Exiles"],
+               ["The Master's Reach", "Vessel of Kulemak at full strength"], ["Undying Hate", "Vessel of Kulemak at full strength"]]
+
+
+def abyss(atlas):
+    return with_orders(atlas, "Abyss", ABYSS, WOUNDS_AT, title="Abyss", opens={**NORTH, **SOUTH}, drops=ABYSS_DROPS,
+                       note="The maps along the three green fissures around the Well of Souls give points. Start with the northern one: it opens five points of this tree. "
+                            "A Lightless Book of Knowledge gives 2, and each Vessel of Kulemak kill gives 3. Balance of Power does nothing in maps on a fissure.")
 
 
 def main(genesis, atlas):
@@ -640,6 +748,7 @@ def main(genesis, atlas):
     save("farm_breach.json", data)
     save("farm_delirium.json", delirium(atlas))
     save("farm_ritual.json", ritual(atlas))
+    save("farm_abyss.json", abyss(atlas))
 
 
 if __name__ == "__main__":

@@ -15,7 +15,7 @@ sys.path.insert(0, str(APP))
 from app import icons, trade  # noqa: E402
 
 URL = "https://cdn.poe2db.tw/image/%s.webp"
-METHODS = ("Breach", "Delirium", "Ritual")
+METHODS = ("Breach", "Delirium", "Ritual", "Abyss")
 TO_PNG = """$ErrorActionPreference = 'Stop'; Add-Type -AssemblyName PresentationCore,WindowsBase
 Get-ChildItem -LiteralPath '%s' -Filter *.webp | ForEach-Object {
   $in = [IO.File]::OpenRead($_.FullName); $frame = [Windows.Media.Imaging.BitmapDecoder]::Create($in, 'PreservePixelFormat', 'OnLoad').Frames[0]; $in.Close()
@@ -58,5 +58,7 @@ if __name__ == "__main__":
         folder.mkdir(exist_ok=True)
         for name, (_path, size) in pictures.items():
             png = (Path(temp) / (name + ".png")).read_bytes()
-            (folder / (name + ".png")).write_bytes(icons.shrink(png, size) if size else icons.encode(*icons.decode(png)))
+            picture, file = icons.shrink(png, size) if size else icons.encode(*icons.decode(png)), folder / (name + ".png")
+            if not file.is_file() or file.read_bytes() != picture:
+                file.write_bytes(picture)
     print(len(pictures), "pictures,", sum(p.stat().st_size for p in folder.glob("*.png")) // 1024, "KB")
