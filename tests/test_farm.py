@@ -85,6 +85,22 @@ class Data(unittest.TestCase):
                 self.assertEqual(sorted(goal["ancient"]), list(range(1, 32)))
                 self.assertTrue(self.connected(tree, goal["ancient"]), goal["id"])
 
+    def test_ritual(self):
+        tree = farm_panel.data("ritual")
+        names = [n[0] for n in tree["nodes"]]
+        self.assertTrue(set(tree["opens"]) <= set(names))
+        self.assertTrue(all(node[1] for node in tree["nodes"][1:]))
+        for goal in tree["goals"]:
+            self.assertEqual(sorted(goal["order"]), list(range(1, 37)), goal["id"])
+            self.assertTrue(self.connected(tree, goal["order"]), goal["id"])
+            self.assertTrue(goal["tablets"] and goal["maps"])
+            self.assertEqual({"Traveller's Woe", "Invigorated Sacrifices"}, set(goal["picks"]))
+            for place, h in enumerate(goal["order"], 1):    # nothing from the Bodach before the points you get without him
+                self.assertTrue(place >= 19 or "Bodach" not in tree["opens"].get(names[h], ""), (goal["id"], names[h]))
+            for _name, chance in goal.get("kill", {}).get("drops", []):
+                self.assertTrue(0 < chance <= 1)
+        self.assertFalse([name for name, _cost in tree["favours"] if "Chaotic" in name])      # can't be found since 1.0
+
 
 class Picks(unittest.TestCase):
     NODE = ["X", "Blocks one kind", 0, 0, 1, [["Tul's Catalysts", ""], ["Esh's Catalysts", ""]]]
@@ -187,6 +203,53 @@ class Panel(unittest.TestCase):
         self.assertEqual((again.method, again.page, again.goal["id"], again.points), ("delirium", "atlas", "everything", 11))
         again.set_method("breach")
         self.assertEqual((again.points, again.womb), (32, "currency"))
+
+    def test_ritual_pages(self):
+        for prices in ({}.get, PRICES.get):
+            self.panel._priced(prices)
+            self.panel.set_method("ritual")
+            for page in ("atlas", "maps"):
+                self.panel.set_page(page)
+                for goal in farm_panel.data("ritual")["goals"]:
+                    self.panel.set_goal(goal["id"])
+                    self.assertEqual(self.panel.goal["id"], goal["id"])
+                    self.assertGreater(len(self.told()), 200)
+                    self.assertNotIn("Leave this one out", self.told())
+            self.panel.set_page("favours")
+            self.assertIn("Omens of Annulment", self.told())
+        self.assertFalse(self.panel.row.winfo_manager())
+        again = self.made()
+        self.assertEqual((again.method, again.page), ("ritual", "favours"))
+        for method, page in (("delirium", "maps"), ("breach", "genesis")):
+            again.set_method(method)
+            again.set_page(page)
+            self.assertTrue(again.row.winfo_manager())
+            self.assertEqual(bool(again.womb_row.winfo_manager()), method == "breach")
+
+    def test_ritual_rewards(self):
+        self.panel.set_method("ritual")
+        self.panel.set_page("favours")
+        self.panel._priced({"Divine Orb": 300, "Omen of Whittling": 1500, "Omen of Sanctification": 200, "Omen of Bartering": 9, "Omen of Amelioration": 30,
+                            "Omen of Gambling": 1, "Headhunter": 90000, "Dream Fragments": 20}.get)
+        text = self.told()
+        always, spare, skip, how = (text.index(part) for part in ("Always defer", "With Tribute to spare", "Skip these", "How to spend"))
+        for name, start, end in (("Omen of Whittling", always, spare), ("Headhunter", always, spare), ("Omen of Sanctification", spare, skip),
+                                 ("Omen of Amelioration", spare, skip), ("Omen of Gambling", skip, how)):
+            self.assertTrue(start < text.index(name) < end, name)
+        self.assertLess(text.index("Omen of Bartering"), text.index("Omen of Amelioration"))      # more for each Tribute
+        self.assertNotIn("Dream Fragments", text)
+
+    def test_boss_value(self):
+        self.panel.set_method("ritual")
+        self.panel.set_page("maps")
+        self.panel.set_goal("bodach")
+        self.panel._priced({"Divine Orb": 300}.get)
+        self.assertNotIn("Is the fight worth it?", self.told())
+        self.panel._priced({"Divine Orb": 300, "Call of the Shadows": 10, "Carved Majesty": 10000, "Vestige of Darkness": 2}.get)
+        self.assertIn("Worth it.", self.told())
+        self.assertIn("Most of that is Carved Majesty, from about 1 kill in 50", self.told())
+        self.panel._priced({"Divine Orb": 300, "Call of the Shadows": 100, "Carved Majesty": 10000}.get)
+        self.assertIn("Sell the way in instead", self.told())
 
     def test_ancient_emotions_follow_the_price(self):
         self.panel.set_method("delirium")
