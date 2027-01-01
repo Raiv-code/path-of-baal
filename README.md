@@ -37,9 +37,9 @@ divine, white under 0.2, yellow under 1, orange from 1 divine; the most valuable
 presses nothing in the game, and no picture is saved or sent anywhere. The slots that take any item get no price. The prices
 don't show up in screenshots, recordings or streams. It needs Windows 10 version 2004 or newer to work best.
 
-The **Farm** tab starts with Breach: choose what you want to farm and how many points you have, and it shows which Genesis Tree
-points to take and in which order, plus an order for the Breach atlas. The game doesn't publish drop chances, so the orders are
-worked out from what each point does.
+The **Farm** tab has Breach and Delirium: choose what you want to farm and how many points you have, and it shows which points to
+take and in which order, on the Genesis Tree and on the atlas. Delirium also has a page about tablets and maps. The game doesn't
+publish drop chances, so the orders are worked out from what each point does and from what guides agree on.
 
 The **Craft** tab plans an item: pick a base, where you are in the game and the stats you want, then tick off the steps.
 
