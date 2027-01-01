@@ -45,7 +45,7 @@ Panels must work at 420x640 and when resized, and must be constructible in tests
 ## Farm: app/farm_panel.py, app/farm_<method>.json, tools/build_farm.py, tests/test_farm.py
 - farm_panel.FarmPanel(parent, ctx): tk.Frame with `close()`. Fifth tab; `ctx.show_tab("farm")`. Setting: `farm` (method, page, womb, goals, points).
 - farm_<method>.json holds the trees and the best points per goal; both are made by tools/build_farm.py.
-- A new method with an atlas tree needs its file in the form of farm_delirium.json and a name in farm_panel.METHODS.
+- A new method with an atlas tree needs its file in the form of farm_delirium.json, a name in farm_panel.METHODS and its pages in PAGES.
 
 ## Pictures and tray
 - `ctx.icons` (app/icons.py, Tk thread only): `get(item name, size=None)` and `unit("10 div")` return a PhotoImage that fills in
