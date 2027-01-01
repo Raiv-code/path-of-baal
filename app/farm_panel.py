@@ -32,8 +32,10 @@ NEEDS = {"Flesh Flower": "Take it once you have killed Vruun.", "Tear Open the R
          "Sole Purpose": "Opens after you beat Xesht.", "Breeding Program": None, "Shape the Chains": "Pick Empower Rares. For more Hiveblood, pick Grow Quantity."}
 
 
-METHODS = {"breach": "Breach", "delirium": "Delirium"}
-PAGES = {True: (("atlas", "Breach atlas"), ("genesis", "Genesis Tree")), False: (("maps", "Tablets and maps"), ("atlas", "Atlas points"))}
+METHODS = {"breach": "Breach", "delirium": "Delirium", "ritual": "Ritual"}
+PAGES = {"breach": (("atlas", "Breach atlas"), ("genesis", "Genesis Tree")), "delirium": (("maps", "Tablets and maps"), ("atlas", "Atlas points")),
+         "ritual": (("maps", "Maps"), ("favours", "Rewards"), ("atlas", "Atlas points"))}
+UNIQUES = ["Mageblood", "Headhunter", "Kalandra's Touch", "Astramentis", "Original Sin", "Alpha's Howl", "Defiance of Destiny", "Dream Fragments", "Yoke of Suffering"]
 FEARS = "I know your childhood fears..."
 EMOTIONS = ["Diluted Liquid Ire", "Diluted Liquid Guilt", "Diluted Liquid Greed", "Liquid Paranoia", "Liquid Envy", "Liquid Disgust", "Liquid Despair",
             "Concentrated Liquid Fear", "Concentrated Liquid Suffering", "Concentrated Liquid Isolation"]      # 3 of one make the next
@@ -156,7 +158,7 @@ class FarmPanel(tk.Frame):
         return self.method == "breach"
 
     def _first_page(self):
-        known = [name for name, _title in PAGES[self.breach]]
+        known = [name for name, _title in PAGES[self.method]]
         saved = self.saved.get("page")
         return saved if saved in known else known[-1]
 
@@ -236,7 +238,7 @@ class FarmPanel(tk.Frame):
         for button in self.pages.values():
             button.destroy()
         self.pages = {}
-        for name, text in PAGES[self.breach]:
+        for name, text in PAGES[self.method]:
             self.pages[name] = self._button(self.head, text, lambda n=name: self.set_page(n), bg=t.PANEL, font=t.FONT_BOLD)
             self.pages[name].pack(side="right", padx=(0, 4))
 
@@ -265,7 +267,7 @@ class FarmPanel(tk.Frame):
         self.shown.pack(side="left")
         self._button(self.count, "+", lambda: self.add_points(1)).pack(side="left")
         self.chooser, self.menu = self._menu(self.row, bg=t.RAISED, fg=t.ACCENT, font=t.FONT_BOLD, padx=8, pady=4)
-        body = tk.Frame(self, bg=t.BG)
+        body = self.body = tk.Frame(self, bg=t.BG)
         body.pack(fill="both", expand=True, padx=(8, 2), pady=6)
         self.text = tk.Text(body, bg=t.BG, fg=t.TEXT, font=t.FONT, relief="flat", bd=0, wrap="word", width=10, height=5, highlightthickness=0,
                             cursor="arrow", state="disabled", takefocus=0, selectbackground=t.RAISED, spacing1=1, spacing3=2)
@@ -332,25 +334,30 @@ class FarmPanel(tk.Frame):
             button.configure(bg=t.ACCENT if name == self.womb else t.RAISED, fg=t.BG if name == self.womb else t.TEXT)
         self.methods.configure(text="\N{BLACK DOWN-POINTING SMALL TRIANGLE} " + METHODS[self.method])
         if self.breach:
-            self.womb_row.pack(fill="x", padx=8, pady=(6, 0), before=self.row)
+            self.womb_row.pack(fill="x", padx=8, pady=(6, 0), after=self.head)
         else:
             self.womb_row.pack_forget()
+        favours = self.page == "favours"
         genesis, stone = self.page == "genesis", self.breach and self.womb == "breachstone"
-        if genesis and not stone or not self.breach:
+        if genesis and not stone or not self.breach and not favours:
             self.chooser.pack(side="left", fill="x", expand=True)
             self._fill_menu()
         else:
             self.chooser.pack_forget()
-        if genesis and stone or self.page == "maps":
+        if genesis and stone or favours or self.page == "maps":
             self.count.pack_forget()
         else:
             self.count.pack(side="right")
             self.shown.configure(text=self.points)
+        if genesis and stone or favours:
+            self.row.pack_forget()          # nothing to choose here
+        else:
+            self.row.pack(fill="x", padx=8, pady=(6, 0), before=self.body)
         place = self.text.yview()[0] if keep_place else 0.0
         self.text.configure(state="normal")
         self.text.delete("1.0", "end")
         if not self.breach:
-            self._points() if self.page == "atlas" else self._maps()
+            {"atlas": self._points, "maps": self._maps, "favours": self._favours}[self.page]()
         elif not genesis:
             self._atlas()
         elif stone:
@@ -471,6 +478,7 @@ class FarmPanel(tk.Frame):
 
     def _points(self):
         tree, goal = data(self.method), self.goal
+        picks = goal.get("picks", {})
         take, why = self._ancient(goal) if goal.get("fears") else (False, "It turns 1 in 5 emotions Ancient, and most of those are worth far less. It does nothing for this farm.")
         order = goal["ancient" if take else "order"]
         self._put(goal["tip"] + "\n", "small")
@@ -479,9 +487,9 @@ class FarmPanel(tk.Frame):
         self._put("Take these, in this order\n", "head")
 
         def pick(node):
-            return why if node[0] == FEARS else tree["opens"].get(node[0], "")
+            return why if node[0] == FEARS else " ".join(t for t in (tree["opens"].get(node[0]), picks.get(node[0])) if t)
         self._steps(tree["nodes"], order[:self.points], pick)
-        if not take:
+        if not take and self.method == "delirium":
             self._put("Leave this one out\n", "head")
             self._put(FEARS + "\n", "bold")
             self._put(why + "\n", "small")
@@ -502,11 +510,78 @@ class FarmPanel(tk.Frame):
         for number, line in enumerate(goal["maps"], 1):
             self._put("%d\t" % number, "number")
             self._put(line + "\n", "line")
+        if goal.get("kill"):
+            self._kill(goal["kill"])
         self._prices(goal["prices"])
         if goal.get("combine"):
             self._combine()
         if goal.get("reforge"):
             self._reforge()
+
+    def _kill(self, kill):
+        """What a boss fight costs and what it brings on average."""
+        cost = [(self.price(name) or 0) * count for name, count in kill["cost"]]
+        drops = sorted((((self.price(name) or 0) * chance, name, chance) for name, chance in kill["drops"]), reverse=True)
+        brings, divine = sum(d[0] for d in drops), self.price("Divine Orb")
+        if not all(cost) or not brings:
+            return
+        self._put("Is the fight worth it?\n", "head")
+        self._put("Getting in costs %s. %s brings about %s on average. " % (money(sum(cost), divine), kill["name"], money(brings, divine)))
+        self._put("Worth it.\n" if brings > sum(cost) else "Sell the way in instead.\n", "good" if brings > sum(cost) else "pick")
+        value, name, chance = drops[0]
+        if chance < .2 and value > brings / 2:
+            self._put("Most of that is %s, from about 1 kill in %d. Without one you get %s per kill.\n" % (name, round(1 / chance), money(brings - value, divine)), "small")
+        self._put("The chances are guesses from players, and these are the cheapest offers.\n", "small")
+
+    def _favours(self):
+        """Which Ritual rewards to take, at today's prices."""
+        divine = self.price("Divine Orb")
+        priced = [(self.price(name), name, cost) for name, cost in data("ritual")["favours"] if self.price(name)]
+        self._put("Finish every altar first, then open the Favours.\n", "small")
+        if not priced or not divine:
+            self._put("There are no prices right now. Defer Omens of Annulment, Erasure, Chance and Whittling whenever you see them.\n")
+            return
+        self.text.tag_configure("reward", tabs=(max(200, self.text.winfo_width() - 40), "right"))
+        # worth half a Divine Orb, and not a bad deal for its Tribute like Omen of Sanctification
+        good = sorted((p for p in priced if p[0] >= divine / 2 and (not p[2] or p[0] / p[2] >= divine / 10000)), key=lambda p: -p[0])
+        rest = sorted((p for p in priced if p not in good and p[2]), key=lambda p: -p[0] / p[2])
+        self._put("Always defer these, then buy them\n", "head")
+        for value, name, cost in good:
+            self._reward(name, money(value, divine), "About %s Tribute" % format(cost, ",") if cost else "")
+        if any(not cost for _value, _name, cost in good):
+            self._put("Those without a Tribute price are rarely sold, so their price jumps around.\n", "small")
+        chase = sorted(((self.price(name), name) for name in UNIQUES if (self.price(name) or 0) >= divine / 2), reverse=True)
+        if chase:
+            self._put("Uniques worth deferring\n", "head")
+            for value, name in chase:
+                self._reward(name, money(value, divine), "")
+            self._put("These are the cheapest offers. Use the price key on any other unique before you spend Tribute.\n", "small")
+        useful, skip = [p for p in rest if p[0] >= divine / 100], [p for p in rest if p[0] < divine / 100]
+        if useful:
+            self._put("With Tribute to spare, best value first\n", "head")
+            for value, name, cost in useful:
+                self._reward(name, money(value, divine), "%s per 1,000 Tribute" % money(value / cost * 1000, divine))
+        if skip:
+            self._put("Skip these\n", "head")
+            self._put(", ".join(name for _value, name, _cost in skip) + "\n", "small")
+        self._put("How to spend your Tribute\n", "head")
+        for line in ("Defer first and buy later. It costs about 10% and the price drops each time it comes back.",
+                     "A red border is the last warning: defer it now or it's gone.",
+                     "A reroll costs about 1,000 Tribute and replaces the whole page, so take what you want first.",
+                     "Stop rerolling at 1,000 to 1,500 Tribute, or 2,000 if you hunt belts.",
+                     "Offer the rest to the King. You lose it when you leave the map."):
+            self._put("\N{BULLET}\t", "number")
+            self._put(line + "\n", "line")
+        self._put("The Tribute prices are rough numbers from guides. Yours change with your tablets.\n", "small")
+
+    def _reward(self, name, price, note):
+        picture, start = self.icons.get(name), self.text.index("end-1c")
+        if picture:
+            self.text.image_create("end", image=picture, padx=4)
+        self._put(" %s\t%s\n" % (name, price))
+        self.text.tag_add("reward", start, "end-1c")
+        if note:
+            self._put(note + "\n", "step")
 
     def _combine(self):
         whole, splinter, divine = self.price("Simulacrum"), self.price("Simulacrum Splinter"), self.price("Divine Orb")
