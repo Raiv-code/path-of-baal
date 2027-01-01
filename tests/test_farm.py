@@ -60,6 +60,24 @@ class Data(unittest.TestCase):
             self.assertIn(plan["fruit"], [o[0] for n in tree["nodes"] if n[0] == "Breeding Program" for o in n[5]])
 
 
+    def test_every_point_says_what_it_does(self):
+        for tree in (farm_panel.data()["atlas"], farm_panel.data("delirium")):
+            self.assertEqual([n[0] for n in tree["nodes"][1:] if not n[1]], [])
+
+    def test_delirium(self):
+        tree = farm_panel.data("delirium")
+        names = [n[0] for n in tree["nodes"]]
+        self.assertTrue(set(tree["opens"]) <= set(names))
+        for goal in tree["goals"]:
+            self.assertEqual((len(goal["order"]), len(set(goal["order"]))), (30, 30))
+            self.assertNotIn(names.index(farm_panel.FEARS), goal["order"])
+            self.assertTrue(self.connected(tree, goal["order"]), goal["id"])
+            self.assertTrue(goal["tablets"] and goal["maps"])
+            if "ancient" in goal:
+                self.assertEqual(sorted(goal["ancient"]), list(range(1, 32)))
+                self.assertTrue(self.connected(tree, goal["ancient"]), goal["id"])
+
+
 class Picks(unittest.TestCase):
     NODE = ["X", "Blocks one kind", 0, 0, 1, [["Tul's Catalysts", ""], ["Esh's Catalysts", ""]]]
 
@@ -144,6 +162,45 @@ class Panel(unittest.TestCase):
         self.assertIn("Growing them makes 90 ex more", self.told())
         self.panel._priced({**PRICES, "Breachstone": 100.0}.get)
         self.assertIn("Sell the splinters", self.told())
+
+    def test_delirium_pages(self):
+        for prices in ({}.get, PRICES.get):
+            self.panel._priced(prices)
+            self.panel.set_method("delirium")
+            for page in ("atlas", "maps"):
+                self.panel.set_page(page)
+                for goal in farm_panel.data("delirium")["goals"]:
+                    self.panel.set_goal(goal["id"])
+                    self.assertEqual(self.panel.goal["id"], goal["id"])
+                    self.assertGreater(len(self.told()), 200)
+        self.panel.set_page("atlas")
+        self.panel.add_points(-20)
+        again = self.made()
+        self.assertEqual((again.method, again.page, again.goal["id"], again.points), ("delirium", "atlas", "everything", 11))
+        again.set_method("breach")
+        self.assertEqual((again.points, again.womb), (32, "currency"))
+
+    def test_ancient_emotions_follow_the_price(self):
+        self.panel.set_method("delirium")
+        self.panel.set_page("atlas")
+        self.panel.set_goal("contempt")
+        left_out = "Leave this one out"
+        self.assertIn(left_out, self.told())
+        self.panel._priced({"Divine Orb": 350, "Potent Liquid Contempt": 50, "Ancient Potent Liquid Contempt": 1000}.get)
+        self.assertNotIn(left_out, self.told())
+        self.assertIn(farm_panel.FEARS, self.told())
+        self.panel._priced({"Divine Orb": 350, "Potent Liquid Contempt": 50, "Ancient Potent Liquid Contempt": 10}.get)
+        self.assertIn(left_out, self.told())
+
+    def test_splinters_and_reforging(self):
+        self.panel.set_method("delirium")
+        self.panel.set_page("maps")
+        self.panel._priced({"Divine Orb": 350, "Simulacrum": 3800, "Simulacrum Splinter": 12, "Liquid Envy": 3, "Liquid Disgust": 13, "Liquid Despair": 20}.get)
+        self.panel.set_goal("splinters")
+        self.assertIn("Combine them before you sell", self.told())
+        self.panel.set_goal("emotions")
+        self.assertIn("3 Liquid Envy make 1 Liquid Disgust", self.told())
+        self.assertNotIn("3 Liquid Disgust make", self.told())
 
     def test_point_at_the_map(self):
         x, y, h = self.panel.map.spots[3]
