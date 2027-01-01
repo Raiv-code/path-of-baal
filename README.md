@@ -55,7 +55,7 @@ Tests: run each file in `tests` on its own, for example `python -m unittest disc
 
 New uniques or items without a picture: run `python tools/build_art.py`.
 
-The window frame is drawn by `python tools/build_frame.py`.
+The window frame and its statues are drawn by `python tools/build_frame.py` (needs gcc).
 
 Changes to `main.py` and `app` work without rebuilding the exe. After changing `app/icon.ico` or `tools/launcher.c`, close the
 overlay and run `python tools/build_exe.py` with MSYS2's UCRT64 Python and gcc. To take the runtime
