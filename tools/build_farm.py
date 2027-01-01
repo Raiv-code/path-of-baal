@@ -1,4 +1,4 @@
-"""Rebuilds app/farm_breach.json: the Genesis Tree and the Breach atlas tree, and the best points for each thing to farm.
+"""Rebuilds app/farm_breach.json (the Genesis Tree and the Breach atlas tree) and app/farm_delirium.json, with the best points for each thing to farm.
 Usage: python tools/build_farm.py BrequelTree.min.json Atlas.min.json
 Both come from https://repoe-fork.github.io/poe2/passive_skill_trees/ (the game's own data; Brequel is its name for the Genesis Tree).
 
@@ -13,7 +13,7 @@ from collections import defaultdict
 from multiprocessing import Pool
 from pathlib import Path
 
-OUT = Path(__file__).resolve().parent.parent / "app/farm_breach.json"
+APP = Path(__file__).resolve().parent.parent / "app"
 WOMBS = {"currency": ("Currency", "Lavish Wombgift", 22), "amulets": ("Amulets", "Ornate Wombgift", 22),
          "rings": ("Rings", "Signet Wombgift", 12), "belts": ("Belts", "Banded Wombgift", 12)}      # title, wombgift, most points
 BEAM = 14
@@ -328,9 +328,9 @@ LATER = ["Reality Wound", "Frantic Invasion", "Study the Chains", "Swelling Hive
          "Flesh Flower", "Provoke the Swarm", "Tear Open the Rift", "Sole Purpose"]
 
 
-def atlas_order(nodes, near, start, names):
+def atlas_order(nodes, near, start, names, later=LATER):
     done = []
-    for name in names + LATER:
+    for name in names + later:
         goal = next(h for h, n in nodes.items() if n["name"] == name)
         done += paths(near, [start] + done)[goal]
     return done + [h for h in nodes if h not in done and h != start]
@@ -345,6 +345,93 @@ def packed(nodes, near, start):
             for n in sorted(nodes.values(), key=lambda n: number[next(h for h in nodes if nodes[h] is n)])]
     links = sorted({tuple(sorted((number[a], number[b]))) for a in nodes for b in near[a]})
     return {"nodes": rows, "links": links}, number
+
+
+def atlas_tree(atlas, name):
+    """The points of one mechanic, with the game's own text."""
+    return tree(atlas, lambda p: (p.get("atlas_subtree") or {}).get("id") == name,
+                lambda p: re.sub(r"\[(?:[^\]|]*\|)?([^\]]*)\]", r"\1", ". ".join(p["stat_text"])).replace("\n", " ").replace(":. ", ": ").replace(": - ", ": ").replace(" - ", ", "))
+
+
+def save(name, data):
+    (APP / name).write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), "utf-8", newline="\n")
+    print(name, (APP / name).stat().st_size, "bytes")
+
+
+# ---------------------------------------------------------------- Delirium
+
+DEMONS, MIRRORS, TRUE, BEST = "These demons are all your own...", "The mirrors... the mirrors!", "I see your true nature now!", "Is that the best you've got?!"
+FACE, SCARE, WAKE, NIGHTMARES = "Come on! Face me!", "You can't scare me anymore!", "You can't just wake up from this one.", "Recurring Nightmares"
+HIDE, FREE, YOU, SURE = "There's nowhere to hide...", "You thought you were free?", "Is this about me... or you?", "Are you sure you want to do that?"
+HEAD, ALONE, FEARS = "Get out of my head!", "I'm not alone anymore!", "I know your childhood fears..."
+REST = [MIRRORS, TRUE, BEST, FACE, WAKE, HIDE, FREE, NIGHTMARES, YOU, SCARE, SURE, DEMONS, HEAD, ALONE]
+OPENS = {TRUE: "Opens after you use a Grand Mirror.", SCARE: "Opens after you use a Grand Mirror.", SURE: "Opens after you use a Grand Mirror.", BEST: "Opens after you use a Grand Mirror.",
+         YOU: "Opens after you finish a Simulacrum.", FREE: "Opens after you finish a Simulacrum.", NIGHTMARES: "Opens after you beat the Raven Trickster. Pick Always the Same."}
+
+STACK, GLASS = ["% increased Stack size of Simulacrum Splinters", "bigger splinter stacks"], ["% increased Fracturing Mirrors", "more monsters in the fog"]
+BOSSES, SHARDS = ["% more likely to spawn Unique Bosses", "more bosses"], ["% increased Mirror Shards", "more shards with a reward behind them"]
+RARES, PACKS = ["% increased number of Rare Monsters", "rares give the big drops"], ["Delirium Monsters have % increased Pack Size", "more kills"]
+SLOW = "If your build is slow, look for more time: fog lasts longer, fog dissipates slower, or rares pause the timer."
+LEVEL = "Splinters only drop in level 75+ maps."
+BANK = ["Kill a map boss while you are in the fog. That can put a Grand Mirror on a map close by.",
+        "Beat the boss of the Grand Mirror map, click the mirror and choose a map. The fog spreads from there.",
+        "Every rare you kill in the fog adds 1% Deliriousness, a unique 3% and a finished map 10%. Stay in one fog until it's done.",
+        "At 100% one of the maps becomes a Simulacrum. At 200% run your best Waystones and tablets."]
+WAVES = ["You need a map at 100% Deliriousness or more, and 300 splinters for a Simulacrum. Every fog that reaches 100% gives one for free.",
+         "There are 7 waves. Between them pick Apex Predators for more bosses. If bosses take you long, pick Pure Emotions."]
+WILLOW = "Fastest first points: the foggy maps around the Withered Willow give 1 each when you kill the boss in the fog. The Raven Trickster gives 3."
+
+
+def potent(kind, monster):
+    name = "Potent Liquid " + kind
+    return dict(id=kind.lower(), title=name, group="Liquid Emotions", first=[SCARE, TRUE, WAKE, NIGHTMARES, BEST], fears=name, prices=[name, "Ancient " + name],
+                tip="Only %s bosses drop it, 5%% of the time, when you kill them in the fog." % monster, tablets=[BOSSES, SHARDS, GLASS],
+                maps=["Choose maps whose boss is a %s, or spread the fog over them." % monster, "Simulacrums count too: pick Apex Predators between waves for more bosses."] + BANK[:2])
+
+
+DELIRIUM = [
+    dict(id="splinters", title="Simulacrum Splinters", group="Simulacrum", first=[YOU, MIRRORS, TRUE, NIGHTMARES, BEST, DEMONS], prices=["Simulacrum", "Simulacrum Splinter"],
+         tip="No splinters drop in maps without \"Is this about me... or you?\", so go straight to it.", tablets=[STACK, GLASS, RARES, PACKS], maps=[LEVEL, SLOW] + BANK, combine=True),
+    dict(id="simulacrum", title="Running Simulacrums", group="Simulacrum", first=[WAKE, FREE, SCARE, NIGHTMARES, SURE, YOU],
+         prices=["Raven's Reflection", "Potent Liquid Ferocity", "Voices", "Megalomaniac", "Simulacrum"], tip="\"You can't just wake up from this one.\" lets you pick a shard between the waves, where most of the loot comes from.",
+         tablets=[STACK, GLASS, RARES], maps=WAVES + ["Voices is very rare. Don't count on it."], combine=True),
+    dict(id="raven", title="Raven Trickster", group="Simulacrum", first=[WAKE, FREE, NIGHTMARES, YOU, SURE], prices=["Raven-Touched Shard", "Raven's Reflection", "The Raven's Flock"],
+         tip="You need a Raven's Reflection for each fight. It drops in the last wave of a Simulacrum, or you can buy it.", tablets=[STACK, GLASS, RARES],
+         maps=["Take the Raven's Reflection to the mirror in the Withered Willow.", "The Raven-Touched Shard is what pays. One player guessed about 1 in 50 kills, so expect long dry runs.", "Each kill also gives 3 Delirium atlas points."] + WAVES),
+    dict(id="jewels", title="Megalomaniac and Voices", group="Simulacrum", first=[YOU, WAKE, NIGHTMARES, SURE], prices=["Voices", "Megalomaniac"],
+         tip="\"Is this about me... or you?\" gives a Megalomaniac a 10% chance to have 3 notables.", tablets=[STACK, GLASS, RARES],
+         maps=["Both come from the last wave of a Simulacrum, and both are rare.", "A Megalomaniac's price depends on its notables, so use the price key on each one."] + WAVES, combine=True),
+    dict(id="emotions", title="All Liquid Emotions", group="Liquid Emotions", first=[MIRRORS, TRUE, SCARE, DEMONS, BEST, HEAD], fears="all",
+         prices=["Concentrated Liquid Isolation", "Concentrated Liquid Suffering", "Concentrated Liquid Fear", "Liquid Despair", "Liquid Disgust", "Liquid Paranoia", "Liquid Envy"],
+         tip="More monsters in the fog means more emotions.", tablets=[PACKS, GLASS, RARES, BOSSES],
+         maps=["The best three only drop in high level maps: Fear from level 69, Suffering from 73 and Isolation from 77.", SLOW] + BANK, reforge=True),
+    potent("Ferocity", "Beast"), potent("Contempt", "Construct"), potent("Melancholy", "Humanoid"),
+    dict(id="mirrors", title="Grand Mirrors and 200% fog", group="Other", first=[TRUE, NIGHTMARES, FREE, SURE, FACE], prices=["Simulacrum", "Simulacrum Splinter"],
+         tip="Every small point adds 5% to the chance for a Grand Mirror, so all 31 help here.", tablets=[RARES, SHARDS, GLASS],
+         maps=BANK + ["Clear Skies keeps the fog up for the whole map, so you always reach the boss in time. Good for cheap travel maps."]),
+    dict(id="mire", title="Amulets with two instilled notables", group="Other", first=[MIRRORS, TRUE, WAKE], prices=[], tip="They come from the Loathsome Mire, a small side area behind the red shards. No atlas point makes it more common.",
+         tablets=[SHARDS], maps=["Walk into a red shard to enter the Mire, then follow the flowing blood to the display case.", "Use the price key on the amulet. The notables decide what it's worth.", SLOW]),
+    dict(id="everything", title="A bit of everything", group="Other", first=[SCARE, YOU, TRUE, NIGHTMARES, MIRRORS, FACE, WAKE], prices=["Simulacrum", "Potent Liquid Ferocity", "Concentrated Liquid Isolation"],
+         tip="The order most guides agree on.", tablets=[STACK, GLASS, RARES, BOSSES],
+         maps=["One Delirium Tablet is enough for the fog. Use the other two for something else, like Breach or Abyss.", LEVEL] + BANK[:2]),
+]
+
+
+def delirium(atlas):
+    nodes, near = atlas_tree(atlas, "Delirium")
+    start = next(h for h, n in nodes.items() if n["id"].endswith("Start"))
+    data, number = packed(nodes, near, start)
+    fears = next(h for h, n in nodes.items() if n["name"] == FEARS)
+    spare = paths(near, [start])[fears][-2:]                # this point and the one that leads only to it
+    data.update(title="Delirium", opens=OPENS, note=WILLOW, goals=[])
+    for goal in DELIRIUM:
+        first = goal.pop("first")
+        order = [h for h in atlas_order(nodes, near, start, first, REST) if h not in spare] + spare[:1]
+        goal["order"] = [number[h] for h in order]
+        if goal.get("fears"):           # the order to use when Ancient emotions are worth it
+            goal["ancient"] = [number[h] for h in (order + spare[1:] if goal["fears"] == "all" else atlas_order(nodes, near, start, first[:1] + [FEARS] + first[1:], REST))]
+        data["goals"].append(goal)
+    return data
 
 
 def main(genesis, atlas):
@@ -370,13 +457,12 @@ def main(genesis, atlas):
             data["wombs"][womb]["goals"].append({"id": ident, "title": title, "group": group, "picks": picks, "prices": prices, "tip": tip,
                                                  "plans": {str(n): [number[h] for h in points] for n, (points, _v) in plans.items()}})
             print("  %-9s %-46s from %2d points, best at %d" % (womb, title, min(plans), max(plans)))
-    nodes, near = tree(atlas, lambda p: (p.get("atlas_subtree") or {}).get("id") == "Breach",
-                       lambda p: re.sub(r"\[(?:[^\]|]*\|)?([^\]]*)\]", r"\1", ". ".join(p["stats"]) if isinstance(p["stats"], list) else "").replace("\n", " "))
+    nodes, near = atlas_tree(atlas, "Breach")
     start = next(h for h, n in nodes.items() if n["id"].endswith("Start"))
     data["atlas"], number = packed(nodes, near, start)
     data["atlas"]["orders"] = {womb: {"fruit": fruit, "order": [number[h] for h in atlas_order(nodes, near, start, names)]} for womb, (fruit, names) in ATLAS.items()}
-    OUT.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), "utf-8", newline="\n")
-    print(OUT.name, OUT.stat().st_size, "bytes")
+    save("farm_breach.json", data)
+    save("farm_delirium.json", delirium(atlas))
 
 
 if __name__ == "__main__":
