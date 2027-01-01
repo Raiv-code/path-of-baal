@@ -30,6 +30,14 @@ class Data(unittest.TestCase):
             taken.add(h)
         return True
 
+    def test_catalyst_setups(self):
+        womb = farm_panel.data("breach")["wombs"]["currency"]
+        names = {g["id"]: [womb["nodes"][h][0] for h in g["plans"]["15"]] for g in womb["goals"]}
+        for ident, wanted in (("catalysts", False), ("refined", True)):
+            self.assertIn("Complete Refinement", names[ident])
+            for name in ("Jewel Catalyst Chance", "Enhanced Creation"):
+                self.assertEqual(name in names[ident], wanted, (ident, name))
+
     def test_every_plan_can_be_taken_in_its_order(self):
         for name, womb in farm_panel.data()["wombs"].items():
             for goal in womb["goals"]:
@@ -191,6 +199,22 @@ class Panel(unittest.TestCase):
         self.assertIn(farm_panel.FEARS, self.told())
         self.panel._priced({"Divine Orb": 350, "Potent Liquid Contempt": 50, "Ancient Potent Liquid Contempt": 10}.get)
         self.assertIn(left_out, self.told())
+
+    def test_better_catalyst_setup_follows_the_price(self):
+        self.panel.set_method("breach")
+        self.panel.set_page("genesis")
+        self.panel.set_womb("currency")
+        self.panel.set_goal("catalysts")
+        self.assertNotIn("should earn more", self.told())
+        for times, better in ((2, "so the Catalysts setup"), (6, "so the Refined Catalysts setup")):
+            prices = {name: 10 for name in farm_panel.CATALYSTS}
+            prices.update({"Refined " + name: 10 * times for name in farm_panel.CATALYSTS})
+            self.panel._priced(prices.get)
+            self.assertIn(better, self.told())
+            self.assertNotIn("dry spells", self.told())
+        prices["Refined Necrotic Catalyst"] = 5000
+        self.panel._priced(prices.get)
+        self.assertIn("Refined Necrotic Catalyst, so expect long dry spells", self.told())
 
     def test_splinters_and_reforging(self):
         self.panel.set_method("delirium")
