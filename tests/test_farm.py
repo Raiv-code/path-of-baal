@@ -85,6 +85,48 @@ class Data(unittest.TestCase):
                 self.assertEqual(sorted(goal["ancient"]), list(range(1, 32)))
                 self.assertTrue(self.connected(tree, goal["ancient"]), goal["id"])
 
+    def test_pictures_and_choices(self):
+        trees = [farm_panel.data("breach")["atlas"], farm_panel.data("delirium"), farm_panel.data("ritual"), *farm_panel.data("breach")["wombs"].values()]
+        for tree in trees:
+            self.assertEqual(len(tree["links"]), len(tree["bends"]))
+            for node in tree["nodes"]:
+                self.assertTrue((farm_panel.ART / (node[6] + ".png")).is_file(), node)
+                if node[4] == 2 and node[1]:
+                    self.assertGreater(len(node[5]), 1, node[0])        # something to choose, and what each does
+                    self.assertTrue(all(effect for _name, effect in node[5]), node[0])
+        for method in ("breach", "delirium", "ritual"):
+            for name in ("back_", "start_"):
+                self.assertTrue((farm_panel.ART / (name + method + ".png")).is_file())
+        for kind, frames in farm_panel.TreeMap.FRAMES.items():
+            for name, _wide, _hole in frames:
+                for state in ("allocated", "unallocated"):
+                    self.assertTrue((farm_panel.ART / ("%s_%s_%s.png" % (kind, name, state))).is_file())
+
+    def test_picked(self):
+        ritual, woe = farm_panel.data("ritual"), farm_panel.data("ritual")["nodes"]
+        node = next(n for n in woe if n[0] == "Traveller's Woe")
+        self.assertEqual(farm_panel.picked(node, "Opens later. Pick Tainted, for the belts."), "Tainted")
+        self.assertIsNone(farm_panel.picked(node, "Pick any."))
+        for goal in ritual["goals"]:
+            for name, told in goal["picks"].items():
+                node = next(n for n in woe if n[0] == name)
+                self.assertTrue(farm_panel.picked(node, told) or told == "Pick any.", (goal["id"], told))
+        for name, tree, texts in (("breach", farm_panel.data("breach")["atlas"], farm_panel.NEEDS), ("delirium", farm_panel.data("delirium"), farm_panel.data("delirium")["opens"])):
+            for node in tree["nodes"]:
+                if node[5] and node[0] != "Breeding Program":
+                    self.assertTrue(farm_panel.picked(node, texts[node[0]]), (name, node[0]))
+
+    def test_bow(self):
+        points = farm_panel.bow((0, 0), (10, 0), 10)
+        self.assertAlmostEqual(points[0][0], 0)
+        self.assertAlmostEqual(points[-1][0], 10)
+        other = farm_panel.bow((10, 0), (0, 0), -10)                    # the same curve from its other end
+        for a, b in zip(points, reversed(other)):
+            self.assertAlmostEqual(a[0], b[0])
+            self.assertAlmostEqual(a[1], b[1])
+        self.assertLess(points[6][1] * farm_panel.bow((0, 0), (10, 0), -10)[6][1], 0)
+        self.assertEqual(farm_panel.bow((0, 0), (10, 0), 0), [(0, 0), (10, 0)])
+
     def test_ritual(self):
         tree = farm_panel.data("ritual")
         names = [n[0] for n in tree["nodes"]]
@@ -225,6 +267,27 @@ class Panel(unittest.TestCase):
             again.set_page(page)
             self.assertTrue(again.row.winfo_manager())
             self.assertEqual(bool(again.womb_row.winfo_manager()), method == "breach")
+
+    def test_choosing_an_option(self):
+        self.panel.set_method("breach")
+        self.panel.set_page("atlas")
+        self.panel.set_womb("amulets")
+        h, node = next((h, n) for h, n in enumerate(self.panel.map.tree["nodes"]) if n[0] == "Breeding Program")
+        shown = lambda: [self.panel.map.itemcget(i, "text") for i in self.panel.map.find_all() if self.panel.map.type(i) == "text"]
+        self.assertEqual(self.panel.map.chosen[h], "Ornate Fruit")
+        self.assertIn("Ornate Fruit", shown())
+        self.assertIn("\N{FISHEYE} Ornate Fruit: 100% increased chance to find Ornate Wombgifts", self.told())
+        self.panel.set_option(node, "Lavish Fruit", "Pick Ornate Fruit")
+        self.assertIn("Lavish Fruit", shown())
+        self.assertIn("\N{FISHEYE} Lavish Fruit", self.told())
+        self.assertIn("Ornate Wombgifts  (our pick)", self.told())
+        self.assertEqual(self.made().map.chosen[h], "Lavish Fruit")     # kept
+        self.panel.set_womb("rings")
+        self.assertEqual(self.panel.map.chosen[h], "Signet Fruit")      # the other farms keep theirs
+        self.panel.set_womb("amulets")
+        self.panel.set_option(node, "Ornate Fruit", "Pick Ornate Fruit")
+        self.assertEqual(self.panel.map.chosen[h], "Ornate Fruit")
+        self.panel._go_to(h)
 
     def test_ritual_rewards(self):
         self.panel.set_method("ritual")

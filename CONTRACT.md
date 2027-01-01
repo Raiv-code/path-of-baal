@@ -45,6 +45,8 @@ Panels must work at 420x640 and when resized, and must be constructible in tests
 ## Farm: app/farm_panel.py, app/farm_<method>.json, tools/build_farm.py, tests/test_farm.py
 - farm_panel.FarmPanel(parent, ctx): tk.Frame with `close()`. Fifth tab; `ctx.show_tab("farm")`. Setting: `farm` (method, page, womb, goals, points).
 - farm_<method>.json holds the trees and the best points per goal; both are made by tools/build_farm.py.
+- Nodes are [name, text, x, y, kind, options, picture]; `bends` has the curve of each link and `back` the place of the background.
+  paint.py draws them with GDI+. Pictures: app/tree_art, made by tools/build_tree_art.py (add the method's name there).
 - A new method with an atlas tree needs its file in the form of farm_delirium.json, a name in farm_panel.METHODS and its pages in PAGES.
 
 ## Pictures and tray

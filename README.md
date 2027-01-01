@@ -38,7 +38,8 @@ presses nothing in the game, and no picture is saved or sent anywhere. The slots
 don't show up in screenshots, recordings or streams. It needs Windows 10 version 2004 or newer to work best.
 
 The **Farm** tab has Breach, Delirium and Ritual: choose what you want to farm and how many points you have, and it shows which points to
-take and in which order, on the Genesis Tree and on the atlas. Delirium and Ritual also have a page about tablets and maps, and Ritual shows which
+take and in which order, on the Genesis Tree and on the atlas,
+drawn with the game's own pictures. Where a point lets you choose something, it shows every option and what we would pick; click another one to keep it. Delirium and Ritual also have a page about tablets and maps, and Ritual shows which
 rewards are worth your Tribute at today's prices. The game doesn't
 publish drop chances, so the orders are worked out from what each point does and from what guides agree on.
 
@@ -46,6 +47,7 @@ The **Craft** tab plans an item: pick a base, where you are in the game and the 
 
 Currency prices are averages of real trades from GGG's public exchange history. Uniques and tablets come from poe.ninja.
 Currency pictures come from the game's image server, all others from the RePoE data export. They are kept in `data/cache/icons`.
+The tree pictures in `app/tree_art` come from poe2db through `tools/build_tree_art.py`.
 
 A price check sends the game a single Ctrl+C, then puts your previous clipboard text back. Images and files on the
 clipboard are not restored. Nothing else is ever sent to the game.
@@ -68,4 +70,4 @@ Stash slot positions and the idea of prices on the stash come from [poe2pricer](
 Push to `main`. GitHub runs the tests, packs the zip and publishes it as the next version (`.github/workflows/release.yml`).
 Changes to only the readme or tests don't make one. The project folder itself never updates, so your work isn't overwritten.
 
-Not affiliated with or endorsed by Grinding Gear Games. Item pictures and names belong to them.
+Not affiliated with or endorsed by Grinding Gear Games. Item and tree pictures and names belong to them.
