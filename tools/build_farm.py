@@ -89,20 +89,24 @@ def words(stats):
 
 def tree(source, wanted, text):
     """-> nodes {hash: {...}}, neighbours {hash: set}. Choices of a node are inside it."""
-    place, near = {}, defaultdict(set)
+    place, near, curves = {}, defaultdict(set), defaultdict(dict)
     for group in source["groups"]:
         for p in group["passives"]:
             turn = 2 * math.pi * p["position_clockwise"] / source["skills_per_orbit"][p["radius"]]
             reach = source["orbit_radii"][p["radius"]]
             place[p["hash"]] = group["x"] + reach * math.sin(turn), group["y"] - reach * math.cos(turn)
-            for other in p["connections"]:
+            for other, bend in zip(p["connections"], p["splines"]):
+                if abs(bend) < len(source["orbit_radii"]):          # a part of a circle, to the left or the right
+                    radius = math.copysign(source["orbit_radii"][abs(bend)], bend) if bend else 0
+                    curves[p["hash"]][other], curves[other][p["hash"]] = radius, -radius
                 near[p["hash"]].add(other)
                 near[other].add(p["hash"])
     chosen = {p["hash"]: p for p in source["passives"].values() if wanted(p)}
     for p in chosen.values():
         if isinstance(p["stats"], dict):
             p["stats"] = {re.sub("^brequel_(reward_)?", "", k): v for k, v in p["stats"].items()}
-    nodes = {h: {"id": p["id"], "name": p["name"], "text": text(p), "at": place[h], "big": bool(p["is_notable"] or p["is_keystone"]),
+    nodes = {h: {"id": p["id"], "name": p["name"], "text": text(p), "at": place[h], "big": 2 if p["is_keystone"] else int(p["is_notable"]),
+                 "icon": (p.get("icon") or "").split("/")[-1].removesuffix(".dds"), "curves": curves[h],
                  "stats": p["stats"] if isinstance(p["stats"], dict) else {}, "options": []} for h, p in chosen.items() if h in place}
     by_id = {re.sub(r"_+$", "", n["id"]): n for n in nodes.values()}
     for h, p in sorted(chosen.items(), key=lambda x: x[1]["id"]):
@@ -352,16 +356,36 @@ def packed(nodes, near, start):
     number = {h: i for i, h in enumerate(sorted(nodes, key=lambda h: (h != start, nodes[h]["id"])))}
     xs, ys = [n["at"][0] for n in nodes.values()], [n["at"][1] for n in nodes.values()]
     scale = 1000 / (max(xs) - min(xs))
-    rows = [[n["name"], n["text"], round((n["at"][0] - min(xs)) * scale), round((n["at"][1] - min(ys)) * scale), int(n["big"]), n["options"]]
+    rows = [[n["name"], n["text"], round((n["at"][0] - min(xs)) * scale), round((n["at"][1] - min(ys)) * scale), n["big"], n["options"], n["icon"]]
             for n in sorted(nodes.values(), key=lambda n: number[next(h for h in nodes if nodes[h] is n)])]
     links = sorted({tuple(sorted((number[a], number[b]))) for a in nodes for b in near[a]})
-    return {"nodes": rows, "links": links}, number
+    hashes = {i: h for h, i in number.items()}
+    bends = [round(nodes[hashes[a]]["curves"].get(hashes[b], 0) * scale) for a, b in links]
+    return {"nodes": rows, "links": links, "bends": bends, "unit": round(scale, 4)}, number
+
+
+BACK = 2675         # how wide the game draws a background, measured
 
 
 def atlas_tree(atlas, name):
     """The points of one mechanic, with the game's own text."""
-    return tree(atlas, lambda p: (p.get("atlas_subtree") or {}).get("id") == name,
-                lambda p: re.sub(r"\[(?:[^\]|]*\|)?([^\]]*)\]", r"\1", ". ".join(p["stat_text"])).replace("\nThe Queen", ". The Queen").replace("\n", " ").replace(":. ", ": ").replace(": - ", ": ").replace(" - ", ", "))
+    def text(p):
+        if p["name"].startswith(WOE + ": "):            # the game's text is only the name
+            return "100% increased chance to find {} Rituals. 20% increased chance for the Queen's Ritual".format(p["name"].split(": ")[1])
+        if p["name"] == "Tear Open the Rift: Minor Breach":
+            return "Doesn't use an additional Breachstone"
+        return re.sub(r"\[(?:[^\]|]*\|)?([^\]]*)\]", r"\1", ". ".join(p["stat_text"])).replace("\nThe Queen", ". The Queen").replace("\n", " ").replace(":. ", ": ").replace(": - ", ": ").replace(" - ", ", ")
+    nodes, near = tree(atlas, lambda p: (p.get("atlas_subtree") or {}).get("id") == name or p["id"].startswith("Atlas%sNotable" % name), text)
+    return nodes, near
+
+
+def atlas_packed(atlas, name, nodes, near, start):
+    """Like packed, with the place of the background: its middle and how wide it is."""
+    data, number = packed(nodes, near, start)
+    place = next(p["atlas_subtree"]["illustration"] for p in atlas["passives"].values() if (p.get("atlas_subtree") or {}).get("id") == name)
+    x, y = data["nodes"][0][2:4]
+    data["back"] = [round(x + place["x"] * data["unit"]), round(y + place["y"] * data["unit"]), round(BACK * data["unit"])]
+    return data, number
 
 
 def save(name, data):
@@ -431,7 +455,7 @@ DELIRIUM = [
 def delirium(atlas):
     nodes, near = atlas_tree(atlas, "Delirium")
     start = next(h for h, n in nodes.items() if n["id"].endswith("Start"))
-    data, number = packed(nodes, near, start)
+    data, number = atlas_packed(atlas, "Delirium", nodes, near, start)
     fears = next(h for h, n in nodes.items() if n["name"] == FEARS)
     spare = paths(near, [start])[fears][-2:]                # this point and the one that leads only to it
     data.update(title="Delirium", opens=OPENS, note=WILLOW, goals=[])
@@ -574,7 +598,7 @@ def best_order(job):
 def ritual(atlas):
     nodes, near = atlas_tree(atlas, "Ritual")
     start = next(h for h, n in nodes.items() if n["id"].endswith("Start"))
-    data, number = packed(nodes, near, start)
+    data, number = atlas_packed(atlas, "Ritual", nodes, near, start)
     data.update(title="Ritual", opens={**RITE, **BODACH}, goals=[], favours=RITUAL_OMENS,
                 note="Fastest points: 5 Call of the Shadows open the Bodach, and each kill gives 3. The maps around Caer Tarth give 1 each, and the quest gives books with more.")
     different = {tuple(sorted(goal["worth"].items())): None for goal in RITUAL}
@@ -611,7 +635,7 @@ def main(genesis, atlas):
             print("  %-9s %-46s from %2d points, best at %d" % (womb, title, min(plans), max(plans)))
     nodes, near = atlas_tree(atlas, "Breach")
     start = next(h for h, n in nodes.items() if n["id"].endswith("Start"))
-    data["atlas"], number = packed(nodes, near, start)
+    data["atlas"], number = atlas_packed(atlas, "Breach", nodes, near, start)
     data["atlas"]["orders"] = {womb: {"fruit": fruit, "order": [number[h] for h in atlas_order(nodes, near, start, names)]} for womb, (fruit, names) in ATLAS.items()}
     save("farm_breach.json", data)
     save("farm_delirium.json", delirium(atlas))
