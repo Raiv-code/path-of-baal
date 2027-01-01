@@ -1,4 +1,4 @@
-"""Rebuilds app/farm_breach.json (the Genesis Tree and the Breach atlas tree) and app/farm_delirium.json, with the best points for each thing to farm.
+"""Rebuilds app/farm_breach.json (the Genesis Tree and the Breach atlas tree), farm_delirium.json and farm_ritual.json, with the best points for each thing to farm.
 Usage: python tools/build_farm.py BrequelTree.min.json Atlas.min.json
 Both come from https://repoe-fork.github.io/poe2/passive_skill_trees/ (the game's own data; Brequel is its name for the Genesis Tree).
 
@@ -361,7 +361,7 @@ def packed(nodes, near, start):
 def atlas_tree(atlas, name):
     """The points of one mechanic, with the game's own text."""
     return tree(atlas, lambda p: (p.get("atlas_subtree") or {}).get("id") == name,
-                lambda p: re.sub(r"\[(?:[^\]|]*\|)?([^\]]*)\]", r"\1", ". ".join(p["stat_text"])).replace("\n", " ").replace(":. ", ": ").replace(": - ", ": ").replace(" - ", ", "))
+                lambda p: re.sub(r"\[(?:[^\]|]*\|)?([^\]]*)\]", r"\1", ". ".join(p["stat_text"])).replace("\nThe Queen", ". The Queen").replace("\n", " ").replace(":. ", ": ").replace(": - ", ": ").replace(" - ", ", "))
 
 
 def save(name, data):
@@ -445,6 +445,147 @@ def delirium(atlas):
     return data
 
 
+# ---------------------------------------------------------------- Ritual
+
+DEFER, PAGES, TITHE, PLEDGE, SIXTH = "Patient Devotion", "Tempting Offers", "Royal Tithe", "Prayer and Pledge", "Ongoing Chants"
+UMBRAL, HOUR, LENIENCE, SHADOW, UNSEEN = "Umbral Gathering", "Hour of the Nameless", "Royal Lenience", "Reborn in Shadow", "Bring Forth the Unseen"
+MISTS, WISP, SPIRITS, WOE, DARKNESS = "From the Mists", "Between Two Worlds", "Ancient Enmities", "Traveller's Woe", "Spreading Darkness"
+SACRIFICES, GENEROUS, QUEEN = "Invigorated Sacrifices", "Magnanimous Offerings", "Mysterious Rites"
+RITE = {name: "Opens after you start the Rite of the Nameless." for name in (TITHE, PLEDGE, SIXTH, UMBRAL, HOUR, LENIENCE)}
+BODACH = {name: "Opens after you beat the Bodach." for name in (SACRIFICES, GENEROUS, QUEEN, DARKNESS)}
+# Quests and maps give 18 points, so the first Bodach kill pays for point 19. The first Rite comes somewhere before that.
+OPENS_AT = {**dict.fromkeys(RITE, 7), **dict.fromkeys(BODACH, 19)}
+
+# How much more each point brings, in %. Estimates, from what the game says a point does and what guides agree on.
+TRIBUTE = {"small": 3, SHADOW: 15, UNSEEN: 10, MISTS: 10, SACRIFICES: 10, WISP: 3, SPIRITS: 3}
+FAVOURS = {**TRIBUTE, PAGES: 35, DEFER: 30, GENEROUS: 9, TITHE: 3, PLEDGE: 3, SIXTH: 3, UMBRAL: 1, HOUR: 1, LENIENCE: 1, WOE: 1, DARKNESS: 1}
+OMENS = {**FAVOURS, QUEEN: 9}
+UNIQUES = {**FAVOURS, PAGES: 40, WOE: 15, DARKNESS: 35, QUEEN: 1, HOUR: 6}
+KING = {**TRIBUTE, "small": 5, SHADOW: 20, UNSEEN: 12, MISTS: 12, SACRIFICES: 15, TITHE: 15, PLEDGE: 3, PAGES: 2, DEFER: 2, GENEROUS: 1, QUEEN: 1, WOE: 0, DARKNESS: 0, HOUR: 0, UMBRAL: 0, LENIENCE: 0, SIXTH: 2}
+CHAIN = {**OMENS, PAGES: 18, DEFER: 25, GENEROUS: 12, SIXTH: 25, UMBRAL: 8, HOUR: 8, TITHE: 5, LENIENCE: 3}
+CALLS = {**CHAIN, SIXTH: 35, TITHE: 10, PLEDGE: 6, PAGES: 10, DEFER: 15}
+IDOLS = {**OMENS, QUEEN: 100}
+
+MORE_OMENS, MORE_PAGES = ["% increased chance to be Omens", "the best one for Omens"], ["rerolling Favours additional times", "more pages to look through. 3 more is rare and expensive"]
+CHEAP_PAGES, CHEAP_DEFER = ["Rerolling Favours costs % reduced Tribute", "rerolls eat your Tribute otherwise"], ["Deferring Favours costs % reduced Tribute", "two of these with Patient Devotion make deferring free"]
+MORE_TRIBUTE, FREEDOM = ["% increased Tribute", "more of everything"], ["Freedom of Faith", "this unique tablet doubles your rerolls. Use one in every setup"]
+BASICS = ["Clear the circle before you click the altar. Only monsters that die inside it come back and pay Tribute.",
+          "Finish every altar, then open the Favours. The last altar pays the most.",
+          "Reroll to the end and defer what you want to keep. It gets cheaper every time it comes back, as long as you defer it again.",
+          "Keep 1,000 to 1,500 Tribute for the last page, so you can still defer something good.",
+          "Offer the rest to the King. Tribute is lost when you leave the map."]
+PACK = "Look for pack size on Waystones. Rarity hardly matters here."
+RITES = ["Place the Head of the King in Caer Tarth and pick connected maps in an open part of the Atlas, or the chain ends early.",
+         "Take Foretold Proliferations first: 20% more Favours, then more Tribute, then cheaper rerolls. They count for every later map.",
+         "Kill the map boss inside the circle. He comes back in the last altar of the next map, so the end is the hardest part.",
+         "Every finished map adds a reroll, so save your best tablets and Waystones for the last two maps.",
+         "You can't offer Tribute to the King in the Rite, so spend it all."]
+ATTRITION, CONTRITION = "Pick Attrition if your build is strong: more Tribute, tougher monsters. Otherwise Contrition.", "Pick Contrition for more Favours. If the altars kill you, pick Repetition."
+
+
+def uniques(ident, title, kind, prices, tip="", hour=UNIQUES[HOUR]):
+    return dict(id=ident, title=title, group="Uniques", worth={**UNIQUES, HOUR: hour}, prices=prices, picks={WOE: "Pick %s." % kind, SACRIFICES: CONTRITION},
+                tip=tip or "In %s Rituals half of the uniques are of this kind, once you have Spreading Darkness." % kind, tablets=[FREEDOM, MORE_PAGES, CHEAP_PAGES, CHEAP_DEFER],
+                maps=["Leave Omen chance off your tablets. Every extra Omen takes a place where a unique could be.",
+                      "Check a unique's price before you spend Tribute. Most are worth nothing."] + BASICS)
+
+
+RITUAL = [
+    dict(id="omens", title="Crafting Omens", group="Omens", worth=OMENS, prices=["Omen of Chance", "Omen of Sinistral Annulment", "Omen of Sinistral Erasure", "Omen of Dextral Annulment", "Omen of Dextral Erasure", "Omen of Whittling"],
+         picks={WOE: "Pick Tainted. It changes only which uniques you see.", SACRIFICES: CONTRITION}, tip="The steady way to earn with Ritual, and the one to start with.",
+         tablets=[FREEDOM, MORE_OMENS, CHEAP_PAGES, MORE_TRIBUTE], maps=["The best Omens only show up at area level 79 and above, so use your top Waystones.", PACK] + BASICS),
+    dict(id="idols", title="Queen's Ritual and her Idols", group="Omens", worth=IDOLS, prices=["Idol of the Sycophant", "Idol of the Martyr", "Idol of the Pharisee"],
+         picks={WOE: "Pick Tainted. It changes only which uniques you see.", SACRIFICES: CONTRITION}, tip="Only Mysterious Rites makes the Queen's Ritual, in 8% of Rituals. The 10 extra Omens are worth more than the Idol.",
+         tablets=[FREEDOM, MORE_OMENS, CHEAP_DEFER, MORE_TRIBUTE], maps=["The 10 extra Omens are only on the first page. Buy or defer them before you reroll.", PACK] + BASICS),
+    uniques("belts", "Headhunter and Mageblood", "Tainted", ["Mageblood", "Headhunter"], "A jackpot. Most days you won't see one, so sell Omens to pay for the maps.", 14),
+    uniques("amulets", "Amulets and helmets", "Smothered", ["Astramentis", "Alpha's Howl", "Defiance of Destiny", "Yoke of Suffering"]),
+    uniques("rings", "Rings and gloves", "Sapping", ["Kalandra's Touch", "Original Sin", "Dream Fragments"]),
+    uniques("bodies", "Body armour and boots", "Infested", ["Queen of the Forest"]),
+    uniques("weapons", "Weapons and offhands", "Contaminated", []),
+    dict(id="rite", title="Rite of the Nameless", group="Rite and bosses", worth=CHAIN, prices=["Head of the King", "Call of the Shadows", "Omen of Whittling", "Divine Orb"],
+         picks={WOE: "Pick Tainted, for the belts.", SACRIFICES: ATTRITION}, tip="Ritual pays the most in here: Tribute and rerolls grow with every map of the chain.", tablets=[FREEDOM, MORE_OMENS, MORE_PAGES, MORE_TRIBUTE], maps=RITES),
+    dict(id="king", title="King in the Mists", group="Rite and bosses", worth=KING, prices=["Head of the King", "Pragmatism", "Ritualistic Reliquary Key", "From Nothing", "An Audience with the King"],
+         picks={WOE: "Pick any.", SACRIFICES: ATTRITION}, tip="Offer all your Tribute until you get An Audience with the King, or buy one.", tablets=[MORE_TRIBUTE, ["% increased Pack Size", "more monsters, more Tribute"], ["% increased chance to be Rare", "rares pay the most Tribute"]],
+         maps=["Keep the Audience in your inventory. The Crux of Nothingness shows up on the Atlas, next to a map you have cleared.", "Use a Waystone with a high Waystone drop chance. Players report a second Head in about 4 of 10 kills at 140%.",
+               "Hardly move while his red curse is on you, or he stuns you. When he sends you into the maze, follow the wisps."] + BASICS[:2] + [BASICS[4]],
+         kill=dict(name="The King", cost=[["An Audience with the King", 1]], drops=[["Head of the King", 1], ["Ingenuity", .28], ["From Nothing", .11], ["The Burden of Shadows", .08], ["Pragmatism", .06], ["Ritualistic Reliquary Key", .005]])),
+    dict(id="bodach", title="The Bodach", group="Rite and bosses", worth=CALLS, prices=["Carved Majesty", "M\N{LATIN SMALL LETTER O WITH ACUTE}rrigan's Insight", "Carved Tenacity", "Carved Cunning", "Carved Mischief", "Sylvan's Effigy", "Liminal Coil"],
+         picks={WOE: "Pick Tainted, for the belts.", SACRIFICES: ATTRITION}, tip="Every kill gives 3 Ritual points, so this is also the fastest way to finish the tree.", tablets=[FREEDOM, MORE_OMENS, MORE_TRIBUTE],
+         maps=["Put 5 Call of the Shadows into the effigy in Caer Tarth. Each Rite map gives one, or you can buy them.", "Open the fight yourself. Only the one who opens it gets the 3 points.", "Nearly all his damage is chaos and physical, so bring 75% chaos resistance."] + RITES[:1],
+         kill=dict(name="The Bodach", cost=[["Call of the Shadows", 5]], drops=[["Vestige of Darkness", .56], ["Forgotten Warden", .26], ["Sylvan's Effigy", .1], ["Liminal Coil", .05], ["Periphery", .05], ["M\N{LATIN SMALL LETTER O WITH ACUTE}rrigan's Insight", .05],
+                                                                         ["Carved Mischief", .06], ["Carved Majesty", .02], ["Carved Tenacity", .01], ["Carved Cunning", .005]])),
+]
+# Rough Tribute prices from guides. They change with tablets and deferring. None: nobody has written one down.
+RITUAL_OMENS = [["Omen of " + name, cost] for cost, names in (
+    (14000, ("Chance", "Sinistral Annulment", "Dextral Annulment", "Sinistral Erasure", "Dextral Erasure", "Sanctification")),
+    (5000, ("Whittling", "the Blessed", "Sinistral Crystallisation", "Dextral Crystallisation")), (2500, ("Catalysing Exaltation",)),
+    (1300, ("Amelioration", "Sinistral Exaltation", "Dextral Exaltation")), (300, ("Resurgence", "Refreshment", "Greater Exaltation", "the Ancients", "Bartering", "Gambling")),
+    (None, ("the Hunt", "Secret Compartments", "Reinforcements", "Answered Prayers"))) for name in names]
+
+
+def order_value(order, gain):
+    """Points can't be taken back, so an order is as good as it is on average over all point counts."""
+    return sum(gain[h] * (len(order) - place) for place, h in enumerate(order))
+
+
+def best_order(job):
+    """The best of all possible orders. Goes through every set of points you can have (1.7 million for Ritual), from the full tree back to none."""
+    nodes, near, start, worth, opens = job
+    hashes = sorted(nodes, key=lambda h: nodes[h]["id"])
+    bit = {h: 1 << i for i, h in enumerate(hashes)}
+    beside = {bit[h]: sum(bit[o] for o in near[h]) for h in hashes}
+    gain = {bit[h]: worth.get(nodes[h]["name"] if nodes[h]["big"] else "small", 0) for h in hashes}
+    first = {bit[h]: opens.get(nodes[h]["name"], 0) for h in hashes}
+    layers = [{bit[start]: beside[bit[start]]}]             # taken -> the points next to them
+    for step in range(1, len(nodes)):
+        fresh = {}
+        for taken, edge in layers[-1].items():
+            rest = edge
+            while rest:
+                b = rest & -rest
+                rest ^= b
+                if first[b] <= step and taken | b not in fresh:
+                    fresh[taken | b] = (edge | beside[b]) & ~(taken | b)
+        layers.append(fresh)
+    best = [dict.fromkeys(layers[-1], 0)]
+    for step in range(len(nodes) - 1, 0, -1):
+        after, now, times = best[-1], {}, len(nodes) - step
+        for taken, edge in layers[step - 1].items():
+            top, rest = -1, edge
+            while rest:
+                b = rest & -rest
+                rest ^= b
+                if first[b] <= step:
+                    value = after[taken | b] + gain[b] * times
+                    if value > top:
+                        top = value
+            now[taken] = top
+        layers[step] = None
+        best.append(now)
+    order, taken = [], bit[start]
+    for step, after in enumerate(reversed(best[:-1]), 1):
+        options = [h for h in hashes if taken | bit[h] in after and not taken & bit[h] and first[bit[h]] <= step]
+        h = max(options, key=lambda h: after[taken | bit[h]] + gain[bit[h]] * (len(nodes) - step))
+        order.append(h)
+        taken |= bit[h]
+    return order
+
+
+def ritual(atlas):
+    nodes, near = atlas_tree(atlas, "Ritual")
+    start = next(h for h, n in nodes.items() if n["id"].endswith("Start"))
+    data, number = packed(nodes, near, start)
+    data.update(title="Ritual", opens={**RITE, **BODACH}, goals=[], favours=RITUAL_OMENS,
+                note="Fastest points: 5 Call of the Shadows open the Bodach, and each kill gives 3. The maps around Caer Tarth give 1 each, and the quest gives books with more.")
+    different = {tuple(sorted(goal["worth"].items())): None for goal in RITUAL}
+    with Pool(3) as pool:                                   # each one takes about 300 MB
+        orders = dict(zip(different, pool.map(best_order, [(nodes, near, start, dict(worth), OPENS_AT) for worth in different], 1)))
+    for goal in RITUAL:
+        order = orders[tuple(sorted(goal["worth"].items()))]
+        data["goals"].append({**{k: v for k, v in goal.items() if k != "worth"}, "order": [number[h] for h in order]})
+    return data
+
+
 def main(genesis, atlas):
     genesis, atlas = (json.loads(Path(p).read_text("utf-8")) for p in (genesis, atlas))
     data = {"wombs": {}, "atlas": {}}
@@ -474,6 +615,7 @@ def main(genesis, atlas):
     data["atlas"]["orders"] = {womb: {"fruit": fruit, "order": [number[h] for h in atlas_order(nodes, near, start, names)]} for womb, (fruit, names) in ATLAS.items()}
     save("farm_breach.json", data)
     save("farm_delirium.json", delirium(atlas))
+    save("farm_ritual.json", ritual(atlas))
 
 
 if __name__ == "__main__":
