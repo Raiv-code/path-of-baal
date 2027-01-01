@@ -34,9 +34,10 @@ NEEDS = {"Flesh Flower": "Take it once you have killed Vruun.", "Tear Open the R
          "Sole Purpose": "Opens after you beat Xesht. Pick Versatility: double damage beats half again as many skills.", "Breeding Program": None, "Shape the Chains": "Pick Empower Rares. For more Hiveblood, pick Grow Quantity."}
 
 
-METHODS = {"breach": "Breach", "delirium": "Delirium", "ritual": "Ritual"}
+METHODS = {"breach": "Breach", "delirium": "Delirium", "ritual": "Ritual", "abyss": "Abyss"}
 PAGES = {"breach": (("atlas", "Breach atlas"), ("genesis", "Genesis Tree")), "delirium": (("maps", "Tablets and maps"), ("atlas", "Atlas points")),
-         "ritual": (("maps", "Maps"), ("favours", "Rewards"), ("atlas", "Atlas points"))}
+         "ritual": (("maps", "Maps"), ("favours", "Rewards"), ("atlas", "Atlas points")),
+         "abyss": (("maps", "Maps"), ("drops", "Drops"), ("atlas", "Atlas points"))}
 UNIQUES = ["Mageblood", "Headhunter", "Kalandra's Touch", "Astramentis", "Original Sin", "Alpha's Howl", "Defiance of Destiny", "Dream Fragments", "Yoke of Suffering"]
 FEARS = "I know your childhood fears..."
 EMOTIONS = ["Diluted Liquid Ire", "Diluted Liquid Guilt", "Diluted Liquid Greed", "Liquid Paranoia", "Liquid Envy", "Liquid Disgust", "Liquid Despair",
@@ -408,6 +409,9 @@ class FarmPanel(tk.Frame):
         self.price, self._priced_at = price, time.monotonic()
         self.show(keep_place=True)
 
+    def _picture(self, name):
+        return self.icons.get(name) or self.icons.item(name, rarity="Unique")
+
     def _money(self, name):
         value = self.price(name)
         return money(value, self.price("Divine Orb")) if value else ""
@@ -424,19 +428,19 @@ class FarmPanel(tk.Frame):
             self.womb_row.pack(fill="x", padx=8, pady=(6, 0), after=self.head)
         else:
             self.womb_row.pack_forget()
-        favours = self.page == "favours"
+        rewards = self.page in ("favours", "drops")
         genesis, stone = self.page == "genesis", self.breach and self.womb == "breachstone"
-        if genesis and not stone or not self.breach and not favours:
+        if genesis and not stone or not self.breach and not rewards:
             self.chooser.pack(side="left", fill="x", expand=True)
             self._fill_menu()
         else:
             self.chooser.pack_forget()
-        if genesis and stone or favours or self.page == "maps":
+        if genesis and stone or rewards or self.page == "maps":
             self.count.pack_forget()
         else:
             self.count.pack(side="right")
             self.shown.configure(text=self.points)
-        if genesis and stone or favours:
+        if genesis and stone or rewards:
             self.row.pack_forget()          # nothing to choose here
         else:
             self.row.pack(fill="x", padx=8, pady=(6, 0), before=self.body)
@@ -444,7 +448,7 @@ class FarmPanel(tk.Frame):
         self.text.configure(state="normal")
         self.text.delete("1.0", "end")
         if not self.breach:
-            {"atlas": self._points, "maps": self._maps, "favours": self._favours}[self.page]()
+            {"atlas": self._points, "maps": self._maps, "favours": self._favours, "drops": self._drops}[self.page]()
         elif not genesis:
             self._atlas()
         elif stone:
@@ -485,7 +489,7 @@ class FarmPanel(tk.Frame):
             self.text.tag_configure("price", tabs=(max(200, self.text.winfo_width() - 40), "right"))
             for name, price in rows:
                 if price:
-                    picture, start = self.icons.get(name), self.text.index("end-1c")
+                    picture, start = self._picture(name), self.text.index("end-1c")
                     if picture:
                         self.text.image_create("end", image=picture, padx=4)
                     self._put(" %s\t%s\n" % (name, price))
@@ -700,8 +704,25 @@ class FarmPanel(tk.Frame):
             self._put(line + "\n", "line")
         self._put("The Tribute prices are rough numbers from guides. Yours change with your tablets.\n", "small")
 
+    def _drops(self):
+        """Everything the method drops, at today's prices."""
+        divine = self.price("Divine Orb")
+        priced = sorted(((self.price(name), name, where) for name, where in data(self.method)["drops"] if self.price(name)), reverse=True)
+        self._put("What to pick up, and where it comes from.\n", "small")
+        if not priced or not divine:
+            self._put("There are no prices right now. Keep every Omen, Ancient bone and Abyssal Eye you see.\n")
+            return
+        self.text.tag_configure("reward", tabs=(max(200, self.text.winfo_width() - 40), "right"))
+        for title, least, most in (("Sell these right away", divine / 4, math.inf), ("Worth selling in stacks", divine / 100, divine / 4), ("Use these yourself or leave them", 0, divine / 100)):
+            rows = [p for p in priced if least <= p[0] < most]
+            if rows:
+                self._put(title + "\n", "head")
+            for value, name, where in rows:
+                self._reward(name, money(value, divine), where)
+        self._put("Uniques show their cheapest offer. Good rolls sell for more, so use the price key on them.\n", "small")
+
     def _reward(self, name, price, note):
-        picture, start = self.icons.get(name), self.text.index("end-1c")
+        picture, start = self._picture(name), self.text.index("end-1c")
         if picture:
             self.text.image_create("end", image=picture, padx=4)
         self._put(" %s\t%s\n" % (name, price))
