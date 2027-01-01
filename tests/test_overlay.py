@@ -368,21 +368,32 @@ class Window(unittest.TestCase):
                             for l, t, r, b in winapi.monitor_work_areas()))
 
     def test_frame(self):
+        from app import frame as frame_module
         self.config.set("geometry", "600x700+50+50")
         app = self.app()
         app.root.update()
-        frame, edge = app.frame, 2 * app.frame.border
-        self.assertEqual(app._rect()[2:], (600 + edge, 700 + edge))        # an older size keeps its room inside
+        frame = app.frame
+        wide, tall = 2 * frame.side, frame.head + frame.foot
+        self.assertEqual(app._rect()[2:], (600 + wide, 700 + tall))        # an older size keeps its room inside
         self.assertEqual((frame.inside.winfo_width(), frame.inside.winfo_height()), (600, 700))
-        self.assertGreaterEqual(app._bar.winfo_height(), frame.reach)      # corners only cover the plain bars
-        self.assertGreaterEqual(app.status.master.winfo_height(), frame.reach)
+        self.assertEqual(str(app.root.attributes("-transparentcolor")), frame_module.CLEAR)
         for name, strip in frame.strips.items():
             box = strip.bbox("all")
             self.assertTrue(box[0] <= 0 and box[1] <= 0 and box[2] >= strip.winfo_width() and box[3] >= strip.winfo_height(), name)
+            self.assertEqual(bool(strip.find_withtag("grip")), name in ("bottom", "right"))
         app.close()
         again = App(self.config, hotkeys=StubHotkeys, start_visible=False)
         self.addCleanup(again.close)
-        self.assertEqual(again._rect()[2:], (600 + edge, 700 + edge))      # and grows only once
+        self.assertEqual(again._rect()[2:], (600 + wide, 700 + tall))      # and grows only once
+
+    def test_window_from_the_thin_frame_keeps_its_page(self):
+        self.config.set("geometry", "628x500+200+150")
+        self.config.set("framed", True)
+        app = self.app()
+        app.root.update()
+        frame = app.frame
+        self.assertEqual((frame.inside.winfo_width(), frame.inside.winfo_height()), (628 - 2 * frame.edge, 500 - 2 * frame.edge))
+        self.assertEqual(app._rect()[:2], (200 + frame.edge - frame.side, 150 + frame.edge - frame.head))
 
     def test_frame_pieces_exist_for_every_scale(self):
         from app import frame
@@ -406,6 +417,21 @@ class Window(unittest.TestCase):
         app.root.update()
         self.assertEqual(app._rect()[2:], (app._min[0], height + 15))
         self.assertTrue(self.config.get("geometry"))
+
+    def test_statues_move_and_resize(self):
+        app = self.app()
+        app._place(100, 60, 700, 600)
+        app.root.update()
+        bottom, top = app.frame.strips["bottom"], app.frame.strips["top"]
+        for strip, x, y, moved in ((bottom, bottom.winfo_width() - 20, bottom.winfo_height() - 3, (0, 0, 15, 12)),     # foot of the right statue
+                                   (top, 20, top.winfo_height() - 5, (15, 12, 0, 0))):
+            before = app._rect()
+            strip.event_generate("<Motion>", x=x, y=y)
+            strip.event_generate("<ButtonPress-1>", x=x, y=y, rootx=500, rooty=500)
+            strip.event_generate("<B1-Motion>", x=x, y=y, rootx=515, rooty=512)
+            strip.event_generate("<ButtonRelease-1>", x=x, y=y, rootx=515, rooty=512)
+            app.root.update()
+            self.assertEqual(app._rect(), tuple(a + b for a, b in zip(before, moved)))
 
     def test_settings(self):
         app = self.app()
