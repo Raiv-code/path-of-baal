@@ -107,11 +107,12 @@ def tree(source, wanted, text):
             p["stats"] = {re.sub("^brequel_(reward_)?", "", k): v for k, v in p["stats"].items()}
     nodes = {h: {"id": p["id"], "name": p["name"], "text": text(p), "at": place[h], "big": 2 if p["is_keystone"] else int(p["is_notable"]),
                  "icon": (p.get("icon") or "").split("/")[-1].removesuffix(".dds"), "curves": curves[h],
-                 "stats": p["stats"] if isinstance(p["stats"], dict) else {}, "options": []} for h, p in chosen.items() if h in place}
+                 "stats": p["stats"] if isinstance(p["stats"], dict) else {}, "options": [], "free": bool(p.get("is_free"))} for h, p in chosen.items() if h in place}
     by_id = {re.sub(r"_+$", "", n["id"]): n for n in nodes.values()}
+    parents = {option: nodes[h] for h, p in chosen.items() if h in nodes for option in p.get("variants", ())}
     for h, p in sorted(chosen.items(), key=lambda x: x[1]["id"]):
         if h not in place:
-            parent = by_id[re.fullmatch(r"(.*\d)[a-z]_*", p["id"])[1]]
+            parent = parents.get(h) or by_id[re.fullmatch(r"(.*\d)[a-z]_*", p["id"])[1]]
             parent["options"].append([p["name"].split(": ")[-1], text(p)])
     return nodes, {h: {o for o in near[h] if o in nodes} for h in nodes}
 
@@ -364,30 +365,47 @@ def packed(nodes, near, start):
     return {"nodes": rows, "links": links, "bends": bends, "unit": round(scale, 4)}, number
 
 
+MAIN, COMPASS = "Main", 1012
 BACK = 2675         # how wide the game draws a background, measured
 
 
-TIER_5 = {"Armaments of Evil: Double Desecration": "Tier 5 Rare Equipment dropped by Abyssal monsters has a 10% chance for 2 Desecrated Modifiers",       # no text in the data, only numbers
-          "Armaments of Evil: Sockets": "Tier 5 Rare Equipment dropped by Abyssal monsters has the most sockets it can have"}
+# no text in the data, only numbers or nothing at all
+UNSAID = {"Armaments of Evil: Double Desecration": "Tier 5 Rare Equipment dropped by Abyssal monsters has a 10% chance for 2 Desecrated Modifiers",
+          "Armaments of Evil: Sockets": "Tier 5 Rare Equipment dropped by Abyssal monsters has the most sockets it can have",
+          "Steady Development: Remnants": "Expeditions contain an additional Verisium Remnant", "Steady Development: Explosives": "You have an additional Explosive in Expeditions",
+          "Double or Nothing: Double": "Remnants have 25% chance to add an additional Runic Modifier to later ones", "Double or Nothing: Nothing": "Remnants don't add Runic Modifiers to later ones",
+          "Double or Nothing: Default": "Remnants add one Runic Modifier to later ones, as always",
+          **{"Cultivate the Sea: " + biome: "Ocean and Island Areas also count as %s Areas" % biome for biome in ("Water", "Mountain", "Grass", "Forest", "Swamp", "Desert")},
+          "History of the Precursors: Citadels": "Defeat 5 Powerful Map Bosses to cause the Citadel Boss to reach their Pinnacle of Power",
+          "History of the Precursors: Outskirts": "Every second map you complete gathers a Fragment of Precursor Power in the Citadel. Beating its boss adds extra content to a map around it for each Fragment",
+          "Craftsman's Creed: Starkness of Heart": "No additional Prefix Modifiers", "On the Wind: Speed": "Azmeri Spirits have 50% increased Movement Speed",
+          "On the Wind: Stability": "Azmeri Spirits no longer vanish when no player is near"}
+LEAGUES = "Breach|Delirium|Ritual|Abyss|Expedition|Incursion"
 
 
 def atlas_tree(atlas, name):
-    """The points of one mechanic, with the game's own text."""
+    """The points of one mechanic, with the game's own text. MAIN: the tree that belongs to none."""
     def text(p):
         if p["name"].startswith(WOE + ": "):            # the game's text is only the name
             return "100% increased chance to find {} Rituals. 20% increased chance for the Queen's Ritual".format(p["name"].split(": ")[1])
         if p["name"] == "Tear Open the Rift: Minor Breach":
             return "Doesn't use an additional Breachstone"
-        if p["name"] in TIER_5:
-            return TIER_5[p["name"]]
-        return re.sub(r"\[(?:[^\]|]*\|)?([^\]]*)\]", r"\1", ". ".join(p["stat_text"])).replace("\nThe Queen", ". The Queen").replace("\n25%", ". 25%").replace("\n", " ").replace(":. ", ": ").replace(": - ", ": ").replace(" - ", ", ")
-    nodes, near = tree(atlas, lambda p: (p.get("atlas_subtree") or {}).get("id") == name or p["id"].startswith("Atlas%sNotable" % name), text)
-    return nodes, near
+        if p["name"] in UNSAID:
+            return UNSAID[p["name"]]
+        return re.sub(r"\[(?:[^\]|]*\|)?([^\]]*)\]", r"\1", ". ".join(p["stat_text"])).replace("\nThe Queen", ". The Queen").replace("\n25%", ". 25%").replace("\nEach", ". Each").replace("\nThe selected", ". The selected").replace("\nDoes not", ". Does not").replace("\n", " ").replace(":. ", ": ").replace(": - ", ": ").replace(" - ", ", ")
+    def wanted(p):
+        if name == MAIN:
+            return not p.get("atlas_subtree") and not re.match("Atlas(%s)Notable" % LEAGUES, p["id"])
+        return (p.get("atlas_subtree") or {}).get("id") == name or p["id"].startswith("Atlas%sNotable" % name)
+    return tree(atlas, wanted, text)
 
 
 def atlas_packed(atlas, name, nodes, near, start):
     """Like packed, with the place of the background: its middle and how wide it is."""
     data, number = packed(nodes, near, start)
+    if name == MAIN:            # a sky behind all of it, and the compass that the tree starts in
+        data["back"], data["start"] = [500, round(max(row[3] for row in data["nodes"]) / 2), 2900], round(COMPASS * data["unit"])
+        return data, number
     place = next(p["atlas_subtree"]["illustration"] for p in atlas["passives"].values() if (p.get("atlas_subtree") or {}).get("id") == name)
     x, y = data["nodes"][0][2:4]
     data["back"] = [round(x + place["x"] * data["unit"]), round(y + place["y"] * data["unit"]), round(BACK * data["unit"])]
@@ -553,63 +571,115 @@ RITUAL_OMENS = [["Omen of " + name, cost] for cost, names in (
     (None, ("the Hunt", "Secret Compartments", "Reinforcements", "Answered Prayers"))) for name in names]
 
 
-def order_value(order, gain):
+def times(place, count, every=1):
+    """Over how many point counts a point helps. every: how many points the game gives at once."""
+    return count - place + 1 if every == 1 else (count // every - (place - 1) // every) * 1000 + count - place + 1
+
+
+def order_value(order, gain, every=1):
     """Points can't be taken back, so an order is as good as it is on average over all point counts."""
-    return sum(gain[h] * (len(order) - place) for place, h in enumerate(order))
+    return sum(gain[h] * times(place, len(order), every) for place, h in enumerate(order, 1))
+
+
+def as_bits(nodes, near, worth, opens):
+    """(points, {point: bit}, {bit: points beside it}, {bit: what it brings}, {bit: how many points you need first})"""
+    hashes = sorted(nodes, key=lambda h: nodes[h]["id"])
+    bit = {h: 1 << i for i, h in enumerate(hashes)}
+    return hashes, bit, {bit[h]: sum(bit[o] for o in near[h] if o in bit) for h in hashes}, \
+        {bit[h]: worth.get(nodes[h]["name"] if nodes[h]["big"] or nodes[h]["name"] in worth else "small", 0) for h in hashes}, {bit[h]: opens.get(nodes[h]["name"], 0) for h in hashes}
+
+
+def each_bit(bits):
+    while bits:
+        b = bits & -bits
+        bits ^= b
+        yield b
 
 
 def best_order(job):
     """The best of all possible orders. Goes through every set of points you can have (1.7 million for Ritual), from the full tree back to none."""
-    nodes, near, start, worth, opens = job
-    hashes = sorted(nodes, key=lambda h: nodes[h]["id"])
-    bit = {h: 1 << i for i, h in enumerate(hashes)}
-    beside = {bit[h]: sum(bit[o] for o in near[h]) for h in hashes}
-    gain = {bit[h]: worth.get(nodes[h]["name"] if nodes[h]["big"] else "small", 0) for h in hashes}
-    first = {bit[h]: opens.get(nodes[h]["name"], 0) for h in hashes}
+    nodes, near, start, worth, opens, every = job
+    hashes, bit, beside, gain, first = as_bits(nodes, near, worth, opens)
+    count = len(nodes) - 1
     layers = [{bit[start]: beside[bit[start]]}]             # taken -> the points next to them
-    for step in range(1, len(nodes)):
+    for step in range(1, count + 1):
         fresh = {}
         for taken, edge in layers[-1].items():
-            rest = edge
-            while rest:
-                b = rest & -rest
-                rest ^= b
+            for b in each_bit(edge):
                 if first[b] <= step and taken | b not in fresh:
                     fresh[taken | b] = (edge | beside[b]) & ~(taken | b)
         layers.append(fresh)
     best = [dict.fromkeys(layers[-1], 0)]
-    for step in range(len(nodes) - 1, 0, -1):
-        after, now, times = best[-1], {}, len(nodes) - step
+    for step in range(count, 0, -1):
+        after, now, often = best[-1], {}, times(step, count, every)
         for taken, edge in layers[step - 1].items():
-            top, rest = -1, edge
-            while rest:
-                b = rest & -rest
-                rest ^= b
-                if first[b] <= step:
-                    value = after[taken | b] + gain[b] * times
-                    if value > top:
-                        top = value
-            now[taken] = top
+            now[taken] = max((after[taken | b] + gain[b] * often for b in each_bit(edge) if first[b] <= step and taken | b in after), default=-math.inf)
         layers[step] = None
         best.append(now)
     order, taken = [], bit[start]
     for step, after in enumerate(reversed(best[:-1]), 1):
         options = [h for h in hashes if taken | bit[h] in after and not taken & bit[h] and first[bit[h]] <= step]
-        h = max(options, key=lambda h: after[taken | bit[h]] + gain[bit[h]] * (len(nodes) - step))
+        h = max(options, key=lambda h: after[taken | bit[h]] + gain[bit[h]] * times(step, count, every))
         order.append(h)
         taken |= bit[h]
     return order
 
 
-def with_orders(atlas, name, goals, from_point, **more):
+KEPT = 400
+
+
+def good_order(job):
+    """For trees with too many sets of points to go through: keeps the most promising sets at every step."""
+    nodes, near, start, worth, opens, _every = job
+    hashes, bit, beside, gain, first = as_bits(nodes, near, worth, opens)
+    count, ranked = len(nodes) - 1, sorted((b for b in gain), key=lambda b: -gain[b])
+
+    def hope(taken, edge, step):
+        """The most the other points can still bring: each as soon as you could get there if it was the only one you wanted."""
+        soon, far, seen, now = {}, step, taken, edge
+        while now:
+            far += 1
+            seen |= now
+            after = 0
+            for b in each_bit(now):
+                soon[b] = max(far, first[b])
+                after |= beside[b]
+            now = after & ~seen
+        used, total = set(), 0
+        for b in ranked:
+            if b in soon:
+                place = soon[b]
+                while place in used:
+                    place += 1
+                used.add(place)
+                total += gain[b] * (count - place + 1)
+        return total
+    states = {bit[start]: (0, beside[bit[start]], ())}
+    for step in range(1, count + 1):
+        fresh = {}
+        for taken, (value, edge, order) in states.items():
+            for b in each_bit(edge):
+                if first[b] <= step:
+                    now, worthy = taken | b, value + gain[b] * (count - step + 1)
+                    if now not in fresh or fresh[now][0] < worthy:
+                        fresh[now] = worthy, (edge | beside[b]) & ~now, order + (b,)
+        if len(fresh) > KEPT:
+            fresh = dict(sorted(fresh.items(), key=lambda s: -s[1][0] - hope(s[0], s[1][1], step))[:KEPT])
+        states = fresh
+    back = {b: h for h, b in bit.items()}
+    return [back[b] for b in max(states.values())[2]]
+
+
+def with_orders(atlas, name, goals, from_point, every=1, find=best_order, **more):
     """A method's atlas tree, with the best order for each goal."""
     nodes, near = atlas_tree(atlas, name)
-    start = next(h for h, n in nodes.items() if n["id"].endswith("Start"))
+    start = next(h for h, n in nodes.items() if "Start" in n["id"])
     data, number = atlas_packed(atlas, name, nodes, near, start)
     data.update(goals=[], **more)
+    paid = {h: n for h, n in nodes.items() if not n["free"]}
     different = {tuple(sorted(goal["worth"].items())): None for goal in goals}
     with Pool(3) as pool:                                   # each one can take about 300 MB
-        orders = dict(zip(different, pool.map(best_order, [(nodes, near, start, dict(worth), from_point) for worth in different], 1)))
+        orders = dict(zip(different, pool.map(find, [(paid, near, start, dict(worth), from_point, every) for worth in different], 1)))
     for goal in goals:
         order = orders[tuple(sorted(goal["worth"].items()))]
         data["goals"].append({**{k: v for k, v in goal.items() if k != "worth"}, "order": [number[h] for h in order]})
@@ -718,6 +788,252 @@ def abyss(atlas):
                             "A Lightless Book of Knowledge gives 2, and each Vessel of Kulemak kill gives 3. Balance of Power does nothing in maps on a fissure.")
 
 
+# ---------------------------------------------------------------- Expedition
+
+SEA, SEEDS, TOMB, TRACTION, DOUBLE, GRAND = "Cultivate the Sea", "Sown Seeds", "Face the Past", "Gaining Traction", "Double or Nothing", "The Quest Continues"
+LUCKY, SENTRIES, INVEST, STEADY, EDGE, SITES = "Feeling Lucky?", "Buried Ambition", "Calculated Investment", "Steady Development", "Strategic Advantage", "Expanding Territory"
+
+# How much more each point brings, in %. Estimates, from what the game says a point does and what guides agree on.
+LOGBOOKS = {"small": 5, SEEDS: 50, SITES: 25, STEADY: 15, TOMB: 12, DOUBLE: 8, SENTRIES: 8, EDGE: 6, INVEST: 3, TRACTION: 2, GRAND: 1, LUCKY: 1, SEA: 1}
+CHAINS = {"small": 0, TRACTION: 50, DOUBLE: 30, GRAND: 20, INVEST: 20, STEADY: 12, LUCKY: 12, SEA: 12, SITES: 10, EDGE: 4, SENTRIES: 4, TOMB: 2, SEEDS: 1}
+CHESTS = {"small": 0, GRAND: 20, SEA: 15, STEADY: 8, LUCKY: 6, EDGE: 6, INVEST: 5, SITES: 5, TRACTION: 4, DOUBLE: 2, TOMB: 2, SENTRIES: 1, SEEDS: 1}
+SAGAS = {**LOGBOOKS, SEEDS: 40, TOMB: 20, GRAND: 8, EDGE: 10, SEA: 2}
+FROZEN = {**LOGBOOKS, SITES: 40, SEA: 25, STEADY: 15, SEEDS: 20, SENTRIES: 15, TRACTION: 15, INVEST: 12, "small": 2}
+VOYAGE = {**LOGBOOKS, SEEDS: 40, TRACTION: 20, INVEST: 10, GRAND: 12, LUCKY: 8, SEA: 6, DOUBLE: 12}
+
+
+def sails(sites, steady, edge, double, invest, sea):
+    return {SITES: sites, STEADY: steady, EDGE: edge, DOUBLE: double, INVEST: invest, SEA: sea}
+
+
+LAND, OCEAN = "Pick Expeditions. They only help in normal maps, so change to Remnants once you mostly sail.", "Pick Remnants."
+REMNANT = "Pick Remnants. If you can't reach everything with your explosives, pick Explosives."
+IMPACT, NOTHING = "Pick Impact. Speed does nothing for the monsters of a Remnant.", "Pick Nothing until your build is strong, then Double."
+AMOUNT, WATER = "Pick Quantity. It pays well without making the monsters harder.", "Pick Water, and Currency in Water Mastery on the main tree."
+IRRADIATED = ["Irradiated Tablets: % increased Rarity of Items found in Map", "Expedition Tablets do nothing in a Grand Expedition"]
+MORE_REMNANTS, MORE_RUNIC = ["% Surpassing chance to contain an additional Verisium Remnant", "the most wanted one, so a good one also sells"], ["% increased number of Runic Monster Markers", "more monsters that can drop a Logbook"]
+MORE_BOOKS = ["% increased Quantity of Expedition Logbooks dropped by Runic Monsters", "more trips out to sea"]
+CHAIN_RULES = ["Look at every Remnant before you place anything. Each one passes a rune on to all that come after it.",
+               "Start with small Remnants that carry Opulent or Power, and end on the big ones with 7 to 10 slots.",
+               "Hold the mouse over each Remnant first. One immunity that your build can't handle spoils everything after it.",
+               "Use Liquid Verisium on Remnants with bad rewards, but only in Grand Expeditions."]
+RUMOURS = "Open Uncharted Waters with three rumours or more. \"Fallen stars...\" is always worth it: you can choose a Perfect Flux there."
+DEATH = "One death at the end of a chain costs you the whole region. Four or five modifiers on the Waystone give you more tries."
+EXPEDITION = [
+    dict(id="everything", title="A bit of everything", group="Start here", worth=VOYAGE, prices=["Expedition Logbook", "Uhtred's Saga", "Olroth's Saga", "Medved's Saga", "Liquid Verisium"],
+         picks=sails(LAND, REMNANT, IMPACT, NOTHING, AMOUNT, WATER), tip="Find Logbooks in normal maps, then sail out with them. Logbooks are cheap, so you can also buy them.", tablets=[MORE_REMNANTS, MORE_RUNIC, MORE_BOOKS],
+         maps=["Put an Expedition Tablet on your map. A second one adds a Remnant, a third one another Expedition.", "Look at the whole site first. Each explosive has to sit close to the last one.",
+               "Reach a Remnant early. Only what you dig up after it gets better.", "End on the big monster markers. Runic Monsters drop the Logbooks.",
+               "Use the Logbook at a Logbook Expedition on the Atlas. It opens a stretch of ocean with a Grand Expedition.", RUMOURS]),
+    dict(id="chests", title="Currency chests", group="Grand Expeditions", worth=CHESTS, prices=["Divine Orb", "Chaos Orb", "Exalted Orb", "Expedition Logbook"],
+         picks=sails(OCEAN, "Pick Remnants.", IMPACT, "Pick Nothing. You skip most fights, so keep the others easy.", AMOUNT, WATER), tip="The best farm for a fresh character. You blow up the chests and skip the hard fights.",
+         tablets=[IRRADIATED], maps=["Use Tier 15 Waystones with an Orb of Alchemy. Greater and Perfect orbs don't drop in low maps.", "Open every yellow chest first. The glowing ones hold much more.",
+                                     "Only fight a Remnant if you want its reward.", "Item rarity on your gear makes the chests better too.", DEATH, RUMOURS]),
+    dict(id="chains", title="Long Remnant chains", group="Grand Expeditions", worth=CHAINS, prices=["Perfect Flux", "Divine Orb", "Celestial Alloy", "Liquid Verisium", "Expedition Logbook"],
+         picks=sails(OCEAN, "Pick Remnants.", IMPACT, "Pick Double. If a wave kills you, go back to Nothing before you change anything else.", AMOUNT, "Pick Forest for more Rare Monsters. Swamp is easier."),
+         tip="Earns the most, but you need a strong build. The last packs of a chain drop most of the loot.",
+         tablets=[["Irradiated Tablets: 1 additional random modifier", "the one that makes a tablet expensive"], ["Irradiated Tablets: increased Effectiveness of Monsters", "harder monsters with more loot"],
+                  ["Irradiated Tablets: increased number of Rare Monsters", "more rares in every wave"]],
+         maps=CHAIN_RULES + ["Kill every monster of a wave. The next one doesn't start before that, so check the edges.", DEATH, RUMOURS]),
+    dict(id="logbooks", title="Expedition Logbooks", group="Normal maps", worth=LOGBOOKS, prices=["Expedition Logbook", "Uhtred's Saga", "Olroth's Saga", "Medved's Saga"],
+         picks=sails("Pick Expeditions.", REMNANT, IMPACT, "Pick Double if your build can take it. Every Runic Modifier makes a Logbook more likely.", AMOUNT, WATER),
+         tip="Only worth it if you play without trading. Logbooks sell for very little.", tablets=[MORE_BOOKS, MORE_RUNIC, MORE_REMNANTS],
+         maps=["Use two to four Expedition Tablets on each map.", "Cover every red flag. Runic Monsters drop the Logbooks, but not inside Grand Expeditions.",
+               "Styrn in the Tomb of the Fallen Knight always drops one.", "Forgotten By Time doubles Runic Monsters and lets them start at half life. It's the best tablet for this."]),
+    dict(id="ice", title="Bosses encased in ice", group="Normal maps", worth=FROZEN, prices=["Divine Orb"], picks=sails("Pick Expeditions.", REMNANT, IMPACT, NOTHING, AMOUNT, "Pick Swamp, for more loot from unique monsters."),
+         tip="A side farm for the ocean maps between two Grand Expeditions. It pays in raw currency.", tablets=[["1 Additional Boss encased in ice", "two tablets with this one"], ["Clear Skies", "keeps the fog up, so the bosses also drop Liquid Emotions"]],
+         maps=["The tablets are expensive. Check their price first, because selling them is often the better deal.", "Ocean maps already have an Expedition, so two tablets do there what three do on land."]),
+    dict(id="bosses", title="Olroth and the other bosses", group="Bosses", worth=SAGAS, prices=["Heroic Tragedy", "Svalinn", "Twisted Empyrean", "Uhtred's Rite", "Uhtred's Chalice", "Shattered Triskelion", "Olroth's Saga", "Uhtred's Saga"],
+         picks=sails(LAND, REMNANT, IMPACT, NOTHING, AMOUNT, "Pick Swamp, for more loot from unique monsters."), tip="Four of these kills finish the tree, because each one gives 6 points.", tablets=[MORE_BOOKS, MORE_RUNIC, MORE_REMNANTS],
+         maps=["Put a Saga in your inventory and use it before the Logbook. Its boss is then sure to be in the area you open.", "You can use several Sagas for one Logbook.",
+               "Uhtred is worth a visit until he drops his quest item. Each character finds it only once.", "Olroth drops the Shattered Triskelion. Repair it at the Verisium Anvil and bring it to Makoru to fight the Aberration.",
+               "Bring cold resistance for Olroth and keep moving."]),
+]
+EXPEDITION_DROPS = [["Perfect Flux", "You can choose it at the Remnant with 10 slots in the Moor of Fallen Skies"], ["Aldur's Legacy", "Grand Expeditions, very rare"],
+                    ["Heroic Tragedy", "Expedition bosses"], ["Svalinn", "Expedition bosses"], ["Twisted Empyrean", "Expedition bosses"], ["Uhtred's Chalice", "Uhtred"], ["Uhtred's Rite", "Expedition bosses"],
+                    ["Olroth's Resolve", "Olroth"], ["Keeper of the Arc", "Expedition bosses"], ["Olrovasara", "Olroth"], ["Shattered Triskelion", "Olroth"], ["The Triskelion Reforged", "A repaired Shattered Triskelion. Repair it before you sell it"],
+                    ["Uhtred's Saga", "Expeditions"], ["Olroth's Saga", "Expeditions"], ["Medved's Saga", "Expeditions"], ["Vorana's Saga", "Expeditions"], ["Expedition Logbook", "Runic Monsters in normal maps"],
+                    ["Liquid Verisium", "Expeditions, and Farrow sells it with Feeling Lucky?"], *([name, "Rewards of Remnants"] for name in (
+                        "Celestial Alloy", "Transcendent Alloy", "Sovereign Alloy", "The Runebinder's Alloy", "The Runefather's Alloy", "Void Flux", "Chilling Flux", "Blazing Flux", "Crackling Flux"))]
+
+
+def expedition(atlas):
+    return with_orders(atlas, "Expedition", EXPEDITION, {}, 6, title="Expedition", opens={}, drops=EXPEDITION_DROPS,
+                       note="Each Expedition boss gives 6 points: Medved, Vorana, Uhtred, Olroth and the Aberration. So the order looks at what you have after 6, 12 and 18 points.")
+
+
+# ---------------------------------------------------------------- the Vaal Temple, called Incursion inside the game
+
+TRAINING, ASSETS, VESTMENTS, MILITARY, OFFERINGS, KEEPERS = "Training and Preparation", "Atziri's Assets", "Bloodrite Vestments", "Military Reinforcements", "Offerings to the Queen", "Loyal Gatekeepers"
+EMPIRE, ARTERIES, LEGIONS, ARCHITECT, AUTHORITY, MACHINES = "Riches of the Empire", "Efficient Arteries", "Patrolling Legions", "The Lost Architect", "Stolen Authority", "Xipocado's Machinations"
+RELAYS, TIER_4, BIOMES, TREASURES, ROYAL, DESIGNS = "Power Relays", "Transcendent Progress", "Secrets of the Ancients", "Protected Treasures", "Royal Prerogative", "Expanded Designs"
+
+# How much more each point brings, in %. Estimates, from what the game says a point does and what guides agree on.
+QUEEN_RUNS = {"small": 3, ASSETS: 35, EMPIRE: 15, DESIGNS: 20, TRAINING: 10, AUTHORITY: 10, TREASURES: 10, VESTMENTS: 8, ROYAL: 4, RELAYS: 4, ARTERIES: 2, MACHINES: 2, TIER_4: 2, ARCHITECT: 2,
+              LEGIONS: 1, MILITARY: 1, OFFERINGS: 1, KEEPERS: 1, BIOMES: -30}
+SMITHY = {**QUEEN_RUNS, "small": 4, ASSETS: 2, VESTMENTS: 1, EMPIRE: 15, TIER_4: 30, AUTHORITY: 15, RELAYS: 8, ARTERIES: 12, MACHINES: 5, DESIGNS: 8, TREASURES: 4}
+VAULTS = {**QUEEN_RUNS, DESIGNS: 50, TREASURES: 40, ROYAL: 12, AUTHORITY: 12, ASSETS: 10, EMPIRE: 8}
+GUARDS = {**QUEEN_RUNS, "small": 1, LEGIONS: 20, MILITARY: 25, OFFERINGS: 12, KEEPERS: 15, ASSETS: 10, DESIGNS: 8, EMPIRE: 8}
+TRAP = "Left for last on purpose. Biome rooms can take the place of better rooms, and the extra room it should give has been switched off since December 25."
+WEALTH = {ASSETS: "Pick Wealth. Temple currency always sells."}
+CRYSTAL, CALM = ["% chance to gain an additional Crystal from Vaal Beacons", "only if it costs about as much as a plain one"], ["Any plain Temple Tablet", "three of them on each map. They cost next to nothing"]
+FILL = ["Run from beacon to beacon and leave. Kill the monsters around one and you get its crystal. You don't need the chest.", "You can store 60 Energised Crystals, and each temple costs 6. So fill up first, then do 10 temples in a row."]
+PATH = ["Lay a straight line of Path tiles from the entrance to the Architect and Atziri. Not enough tiles? Enter, leave and close the temple to get new ones.",
+        "Put other rooms along the sides and at the far ends. They break first and protect your line."]
+SELL = "Take the bench of a finished room as an orb instead of using it. The orb is what you sell."
+TEMPLE = [
+    dict(id="atziri", title="Atziri every second run", group="The temple", worth=QUEEN_RUNS, prices=["Atziri's Communion", "Atziri's Splendour", "Flesh Crucible", "Architect's Orb", "Vaal Cultivation Orb"], picks=WEALTH,
+         tip="Cheap to run and easy to build. Each Atziri kill also gives Temple points.", tablets=[CALM, CRYSTAL],
+         maps=FILL + PATH + ["Clear half of the rooms to open the Architect's door. The temple has to be level 75 or more when you beat him, so use crystals from high maps.",
+                             "Place the Royal Access Chamber where your line can reach it, then close the temple.", "Next run: clear that chamber and kill Atziri. It's gone once you leave.",
+                             "Put the medallion she drops into the middle of the room. Without it you lose most of the loot.", "If she kills you, the temple stays open and you can try again."]),
+    dict(id="currency", title="Temple currency (Smithies)", group="The temple", worth=SMITHY, prices=["Vaal Catalysing Infuser", "Architect's Orb", "Vaal Blacksmith's Infuser", "Vaal Cultivation Orb", "Core Destabiliser", "Crystallised Corruption"],
+         picks={ASSETS: "Pick Designs. You need the medallions to raise rooms."}, tip="Pays the most here, but building it takes 3 to 4 hours. After that every run brings orbs you can sell.", tablets=[CALM, CRYSTAL],
+         maps=FILL + ["Build lines of Smithies with Golem Works between them, and a Generator close by.", "A Smithy, Corruption Chamber, Sacrificial Chamber, Alchemy Lab or Thaumaturge gives its orb at tier 3.", SELL,
+                      "Don't kill Atziri or the Architect here. Each of them destroys about 30% of your rooms instead of 10%.", "Quipolatl's Medallion raises a room by one tier. Juatalotli's Medallion saves a room once, so keep it for your best one.",
+                      "Put rooms you don't need near the entrance. The temple breaks there first."]),
+    dict(id="vaults", title="Restricted Rooms", group="The temple", worth=VAULTS, prices=["Orb of Extraction", "Atziri's Communion", "Ancient Infuser", "Divine Orb"], picks=WEALTH,
+         tip="Every Architect kill lets you place one of these rooms, and two with Expanded Designs.", tablets=[CALM, CRYSTAL],
+         maps=FILL + PATH + ["Extraction Chamber: take the Orb of Extraction.", "Vault of Reverence: a random Lineage Support Gem. Ancient Reliquary Vault: one unique.", "Kishara's Vault: currency. Jiquani's Vault: runes.",
+                             "Use the room on the visit you open it. It's gone when you leave.", "Hayoxi's Medallion rerolls a room you don't want. Estazunti's Medallion lets you place one more."]),
+    dict(id="beacons", title="Beacons on the way", group="Next to another farm", worth=GUARDS, prices=["Architect's Orb", "Vaal Catalysing Infuser", "Atziri's Communion"], picks=WEALTH,
+         tip="For your travel maps. The beacons add monsters, and the crystals come for free.", tablets=[CRYSTAL, CALM],
+         maps=["Put Temple Tablets on maps you run anyway, like the way to a Citadel or a castle."] + FILL + PATH[:1] + ["The maps in Lira Vaal always have crystals."]),
+]
+TEMPLE_DROPS = [["Atziri's Communion", "Atziri, very rare"], ["Atziri's Splendour", "Atziri"], ["Flesh Crucible", "Atziri"], ["Orb of Extraction", "Extraction Chamber"], ["Vaal Catalysing Infuser", "Smithy at tier 3"],
+                ["Architect's Orb", "Corruption Chamber at tier 3"], ["Vaal Blacksmith's Infuser", "Smithy at tier 3"], ["Vaal Armourer's Infuser", "Smithy at tier 3"], ["Vaal Arcanist's Infuser", "Smithy at tier 3"],
+                ["Vaal Cultivation Orb", "Sacrificial Chamber at tier 3"], ["Core Destabiliser", "Alchemy Lab at tier 3"], ["Crystallised Corruption", "Thaumaturge at tier 3"], ["Ancient Infuser", "Tablet Research Vault"],
+                *([name + " Orb of Sacrifice", "Inside the temple"] for name in ("Kamasa's", "Kopec's", "Yugul's", "Yaomac's")), ["Vaal Siphoner", "Inside the temple"]]
+
+
+def temple(atlas):
+    return with_orders(atlas, "Incursion", TEMPLE, {}, title="Vaal Temple", opens={BIOMES: TRAP}, drops=TEMPLE_DROPS,
+                       note="Points come from the maps around the Vaal Ruins, and each Atziri kill gives 3. The small points only slow the decay by 1% each, but there are 18 of them.")
+
+
+# ---------------------------------------------------------------- the main atlas tree
+
+MAGIC, MANY_RARES, DOMINATION = "Eons of Contamination", "Eons of Escalation", "Eons of Domination"
+MUTATING, ADAPTIVE, JOURNEY, NEMESIS, THRONGS = "Mutating Monsters", "Adaptive Biology", "The Journey Ahead", "Nemesis Rising", "Evolving Throngs"
+POWER_1, POWER_2, CHOSEN, EXCEPTIONAL = "Overlord's Influence", "Overlord's Domain", "The Chosen Path", "Environment of the Exceptional"
+MATRIARCH, PATRIARCH, DIVINE, SPIRES, ANCIENTS = "Matriarch's Power", "Patriarch's Power", "Divine Power", "Spires of the Precursors", "Precursor Influence"
+ESSENCE = EDICT, LATTICE, DOWSING, OVERGROWTH, PATTERNS, ENERGIES, CORRUPTED = \
+    "Edict's Aftermath", "Multi-Dimensional Lattice", "Essence Dowsing", "Crystalline Overgrowth", "Crystalline Patterns", "Intensifying Energies", "Corrupted Lattices"
+BOXES = CACHES, BARDIYAN, CREED, SYMBIOTIC, HOARD = "Treasured Caches", "Bardiyan Craftsmanship", "Craftsman's Creed", "Symbiotic Strongboxes", "Adversary's Hoard"
+SHRINES = ALTARS, SEASONAL, BLESSING, CURIOUS, SHOWDOWN, MASSES = "Scattered Relics", "Seasonal Blessing", "Divined Blessing", "Curious Spirits", "Fabled Showdown", "Gathered Masses"
+CIRCLES = SERLE, ENERGISED, STONES, IRREGULAR, RUNELORD = "Serle's Legacy", "Energised Runes", "Blood on the Stones", "Irregular Stones", "Lord of the Runes"
+EXILES = OUTCASTS, DRESSED, EQUIPPED, ALLIANCES, DUELS, LOCALS = "Fellow Outcasts", "Dressed in Fineries", "Well-equipped Opponents", "Uncommon Alliances", "Legendary Duels", "Famous Locals"
+WISPS = DELWYN, LIGHTS, RIVERS, VIRIDI, WIND, SPOILS, SAP = \
+    "Delwyn's Tracking", "Light of the Dra\N{LATIN SMALL LETTER I WITH ACUTE}ocht", "Unseen Rivers", "Viridi's Sacrifice", "On the Wind", "Spirit-Touched Spoils", "Sacred Sap"
+TURMOIL, INVADED, PRECURSORS = "Civil Turmoil", "Civil Contentment", "History of the Precursors"
+EZOMYTES, FARIDUN, VAAL = "History of the Ezomytes", "History of the Faridun", "History of the Vaal"
+CLEANSED, GIFT, CATACLYSM, HEART = "Healing the Land", "Gift of the Cleansed", "Cataclysm's Wake", "Heart of Corruption"
+LANDS = ("Desert", "Water", "Grass", "Mountain", "Swamp", "Forest")
+DESERT, WATERS, GRASS, MOUNTAIN, SWAMP, FOREST = (land + " Adept" for land in LANDS)
+DESERT_2, WATERS_2, GRASS_2, MOUNTAIN_2, SWAMP_2, FOREST_2 = (land + " Mastery" for land in LANDS)
+
+GATEWAY = (MUTATING, ADAPTIVE, JOURNEY, NEMESIS, THRONGS, CURIOUS, SHOWDOWN, SYMBIOTIC, OVERGROWTH, PATTERNS, IRREGULAR, ALLIANCES, DUELS, VIRIDI, WIND)
+MONOLITH = (SPIRES, ANCIENTS, EXCEPTIONAL, CLEANSED, GIFT, CATACLYSM, HEART, TURMOIL, INVADED, PRECURSORS, EZOMYTES, FARIDUN, VAAL, ENERGIES, CORRUPTED, MASSES, RUNELORD, LOCALS, SPOILS, SAP, HOARD,
+            DESERT_2, WATERS_2, GRASS_2, MOUNTAIN_2, SWAMP_2, FOREST_2)
+FORTRESS = {**{name: "Opens after the Eastern or Western Gateway." for name in GATEWAY}, **{name: "Opens after the Burning Monolith." for name in MONOLITH},
+            POWER_1: "Opens after the Eastern Enigma Chamber.", POWER_2: "Opens after the Western Enigma Chamber.", CHOSEN: "Opens after either Enigma Chamber.",
+            MATRIARCH: "Opens after the Matriarch Halls.", PATRIARCH: "Opens after the Patriarch Halls.", DIVINE: "Opens after you beat the last boss of the Fortress."}
+# The Fortress quest alone ends at 25 to 30 points. Where each part of it falls is an estimate.
+FORTRESS_AT = {**dict.fromkeys(GATEWAY, 12), POWER_1: 16, POWER_2: 16, CHOSEN: 16, **dict.fromkeys(MONOLITH, 18), MATRIARCH: 25, PATRIARCH: 25, DIVINE: 31}
+ENTERED = {"Greater Gifts": "Free: open a Moment of Zen once.", "Mysteries of Silence": "Free: open The Silent Cave once.", "Verdant Growth": "Free: open an Untainted Paradise once.",
+           "Shattered Questions": "Free: open The Fractured Lake once.", "Distant Origins": "Free: open The Ezomyte Megaliths once."}
+
+# How much more each point brings, in %. Estimates, from what the game says a point does and what guides agree on.
+LOOT = {MUTATING: 20, ADAPTIVE: 20, MANY_RARES: 18, MAGIC: 12, DOMINATION: 12, JOURNEY: 10, NEMESIS: 10, THRONGS: 7, EXCEPTIONAL: 14, MATRIARCH: 14, PATRIARCH: 12, DIVINE: 10, SPIRES: 12, ANCIENTS: 14,
+        CHOSEN: 6, POWER_1: 4, POWER_2: 4, OUTCASTS: 5, SERLE: 5, EDICT: 6, CACHES: 5, ALTARS: 4, DELWYN: 1,
+        LATTICE: 3, DOWSING: 2, OVERGROWTH: 3, PATTERNS: 1, ENERGIES: 2, CORRUPTED: 1, BARDIYAN: 2, CREED: .5, SYMBIOTIC: 4, HOARD: 3, SEASONAL: 3, BLESSING: 1, CURIOUS: 3, SHOWDOWN: 1.5, MASSES: 1,
+        ENERGISED: 2, STONES: 1, IRREGULAR: 2, RUNELORD: 2, DRESSED: 1, EQUIPPED: .5, ALLIANCES: 1.5, DUELS: .5, LOCALS: 1, LIGHTS: .5, RIVERS: .3, VIRIDI: .5, WIND: .2, SPOILS: .5, SAP: .2,
+        DESERT: 3, WATERS: 3, GRASS: 3, MOUNTAIN: 3, SWAMP: 2.5, FOREST: 4, DESERT_2: 2, WATERS_2: 3, GRASS_2: 4, MOUNTAIN_2: 3, SWAMP_2: 2, FOREST_2: 3,
+        TURMOIL: 5, INVADED: 4, PRECURSORS: 2, EZOMYTES: 1, FARIDUN: .8, VAAL: 1, CLEANSED: 5, GIFT: 1, CATACLYSM: 1, HEART: 1}
+HALF = {name: value / 2 for name, value in LOOT.items()}
+SUPPLY = {**HALF, MAGIC: 25, MANY_RARES: 20, DOMINATION: 25, OUTCASTS: 14, MUTATING: 30, ADAPTIVE: 30, EXCEPTIONAL: 35, MATRIARCH: 15, DIVINE: 15, SPIRES: 20, ANCIENTS: 20, ALLIANCES: 5, MOUNTAIN_2: 10, SERLE: 8}
+FIGHTS = {**LOOT, MUTATING: 35, ADAPTIVE: 35, MANY_RARES: 30, JOURNEY: 22, NEMESIS: 22, MAGIC: 15, THRONGS: 12, TURMOIL: 10, FOREST: 8, FOREST_2: 6, GRASS_2: 6, PATRIARCH: 15, MATRIARCH: 14, INVADED: 7, OUTCASTS: 3, SERLE: 2, EDICT: 2, CACHES: 2}
+CRYSTALS = {**HALF, EDICT: 60, LATTICE: 35, DOWSING: 15, OVERGROWTH: 25, PATTERNS: 12, ENERGIES: 30, CORRUPTED: 20, CHOSEN: 45, POWER_2: 20, DESERT: 20, HEART: 8, CATACLYSM: 4, IRREGULAR: 5, DESERT_2: 2, FARIDUN: 4, DOMINATION: 10}
+LOCKED = {**HALF, CACHES: 60, BARDIYAN: 25, SYMBIOTIC: 40, HOARD: 25, CHOSEN: 45, POWER_1: 20, MOUNTAIN: 18, HEART: 15, CATACLYSM: 4, CREED: 3, DOMINATION: 10, FARIDUN: 3, MATRIARCH: 8}
+STRANGERS = {**HALF, OUTCASTS: 60, DRESSED: 30, EQUIPPED: 10, ALLIANCES: 20, DUELS: 20, LOCALS: 30, CHOSEN: 45, POWER_2: 20, FOREST: 18, HEART: 8, CATACLYSM: 4, VAAL: 3, DOMINATION: 10, MASSES: 4}
+HUNT = {**HALF, SERLE: 50, ENERGISED: 25, STONES: 20, IRREGULAR: 15, RUNELORD: 30, CHOSEN: 40, POWER_2: 20, SWAMP: 20, DOMINATION: 35, INVADED: 30, MATRIARCH: 20, PATRIARCH: 15, GIFT: 8, CLEANSED: 8, EZOMYTES: 4, SWAMP_2: 1}
+WOODS = {**HALF, DELWYN: 60, LIGHTS: 25, RIVERS: 8, VIRIDI: 35, WIND: 8, SPOILS: 40, SAP: 15, CHOSEN: 45, POWER_1: 20, GRASS: 20, GIFT: 12, CURIOUS: 5, IRREGULAR: 1, DOMINATION: 8, EZOMYTES: 3}
+GLOW = {**HALF, ALTARS: 60, SEASONAL: 30, BLESSING: 10, CURIOUS: 30, SHOWDOWN: 10, MASSES: 15, CHOSEN: 40, POWER_1: 20, WATERS: 20, MOUNTAIN: 8, GIFT: 10}
+
+STRONG = " Once your build is strong, pick Effectiveness."
+ANY = "Pick any."
+SAFE = {JOURNEY: "Pick Pack Size." + STRONG, NEMESIS: "Pick Rarity. Once your build is strong, pick Additional Rare Monster.", THRONGS: "Pick Swarm.", POWER_1: "Pick Strongbox.", POWER_2: "Pick Essence.",
+        CHOSEN: "Pick Essences.", DOWSING: "Pick Abrasion.", PATTERNS: "Pick Opulence.", CORRUPTED: "Pick Stable Prison. The monster can't break out while you corrupt it.",
+        CREED: "Pick Starkness of Heart. The others only change which attribute armour and weapons need.", BLESSING: "Pick Seeking Shrine.", SHOWDOWN: "Pick Favour the Hero. For an extra reward, pick Favour the Villain.",
+        STONES: "Pick Bosses.", EQUIPPED: ANY, DUELS: "Pick Renowned Jewelry. The most expensive uniques are rings and amulets.", RIVERS: ANY, WIND: "Pick Trapped. You gather a pack first and then free the spirit.",
+        SAP: "Pick Purified.", DESERT_2: "Pick Effectiveness. If that's too hard, pick Regal.", WATERS_2: "Pick Currency.", GRASS_2: "Pick Greater Currency.", MOUNTAIN_2: "Pick Rarity.", SWAMP_2: "Pick Pack Size.", FOREST_2: "Pick Rare Monsters.",
+        PRECURSORS: "Pick Outskirts.", EZOMYTES: "Pick Eastern Phaaryl.", FARIDUN: "Pick Mutewind Alliance.", VAAL: "Pick Grand Waterways.", GIFT: "Pick Shrines.", HEART: "Pick Essences."}
+BOSSY = {POWER_2: "Pick Summoning Circle.", CHOSEN: "Pick Summoning Circles.", GIFT: "Pick Summoning Stones.", EZOMYTES: "Pick Northern Ezomyr.", PRECURSORS: "Pick Citadels."}
+OVERSEER = ["Overseer Tablets", "they make the map boss Powerful. Only Powerful bosses drop a Waystone of a higher tier"]
+
+
+def extra(name):
+    return [["Overseer Tablets: 1 to 2 additional " + name, "also makes the map boss Powerful"], ["1 additional " + name.removesuffix("s").removesuffix("xe") + ("x" if name.endswith("xes") else ""), "any tablet can have it"],
+            ["% increased chance to contain " + name, "good on top of the others"]]
+
+
+CLIMB = ["Follow the Fortress quest: a Gateway, an Enigma Chamber, the Burning Monolith, the Halls. Each step opens more of this tree.", "Only maps with an icon give a point. Skip the ones your build can't handle, there are more than you need.",
+         "Precursor Towers give points too and show you more of the Atlas."]
+GUARDIANS = ["% increased Rarity of Items found in Map", "works on everything that drops"]
+MAIN_GOALS = [
+    dict(id="maps", title="All kinds of maps", group="Every map", worth=LOOT, prices=["Divine Orb", "Fracturing Orb", "Ancient Crisis Fragment", "Origin Core"], picks=SAFE,
+         tip="Start here if you don't farm one thing. Waystones and tablets first, then more and better monsters.", tablets=[OVERSEER, ["Irradiated Tablets: increased number of Rare Monsters", "more rares, more loot"], GUARDIANS],
+         maps=CLIMB + ["Use all tablet slots, even with cheap ones. Matriarch's Power and Patriarch's Power get better with each tablet."]),
+    dict(id="supply", title="Waystones and Tablets", group="Every map", worth=SUPPLY, prices=[], picks={**SAFE, MOUNTAIN_2: "Pick Tablets.", POWER_2: "Pick Rogue Exile. They can drop a Waystone.", PRECURSORS: "Pick Cartography.", CHOSEN: "Pick Rogue Exiles."},
+         tip="For when you run out of high Waystones.", tablets=[OVERSEER, ["% increased Waystones found in Map", "more to choose from"]],
+         maps=["Put an Overseer Tablet on your highest Waystone. Only a Powerful boss can drop one of the next tier.", "Run Cartographer's Strongboxes. They hold Waystones and tablets.", "Use Orbs of Alchemy in the middle tiers. Keep Exalted Orbs for Tier 15."] + CLIMB[1:]),
+    dict(id="rares", title="Strong build: hard monsters", group="Every map", worth=FIGHTS, prices=["Divine Orb", "Perfect Exalted Orb", "Perfect Chaos Orb"],
+         picks={**SAFE, JOURNEY: "Pick Effectiveness.", NEMESIS: "Pick Additional Rare Monster.", GRASS_2: "Pick Effectiveness.", DESERT_2: "Pick Effectiveness."},
+         tip="Harder monsters drop more. Only for builds that clear Tier 15 maps with ease.", tablets=[["Irradiated Tablets: increased number of Rare Monsters", "rares drop the most"], ["Irradiated Tablets: increased Effectiveness of Monsters", "harder monsters with more loot"], GUARDIANS],
+         maps=["If rares start to kill you, set Nemesis Rising back to Rarity.", "Nodes behind a Gateway only work from Tier 6, nodes behind the Burning Monolith from Tier 11."] + CLIMB[:2]),
+    dict(id="essences", title="Essences", group="One kind of content", worth=CRYSTALS, prices=["Essence of Horror", "Essence of Hysteria", "Bloodbound Essence", "Essence of the Sanguar", "Essence of Insanity", "Perfect Essence of Battle", "Perfect Essence of Command"],
+         picks={**SAFE, FARIDUN: "Pick Vastiri Woes. Desert maps have more Essences."}, tip="Easy to add to every map, and always useful for your own crafting.", tablets=extra("Essences"),
+         maps=["Run Desert maps when you can. They have more Essences and more Perfect ones.", "With Multi-Dimensional Lattice, use an Exalted Orb on the monster while it's still in the crystal. It adds an Essence.",
+               "Then use a Vaal Orb on it. That can add or upgrade Essences. With Stable Prison the monster can't break out.", "More modifiers on the Waystone bring more Essences once you have Intensifying Energies.",
+               "Three Lesser or normal Essences of a kind make one of the next tier at the Forgemaster's Bench."]),
+    dict(id="strongboxes", title="Strongboxes", group="One kind of content", worth=LOCKED, prices=["Cryptic Key", "Divine Orb", "Djinn Barya", "Inscribed Ultimatum"],
+         picks={**SAFE, CHOSEN: "Pick Strongboxes.", HEART: "Pick Strongboxes."}, tip="Cheap to add to any farm. The orbs you put into the good boxes decide what you get.", tablets=extra("Strongboxes"),
+         maps=["Run Mountain maps when you can. They have more Strongboxes.", "Researcher's Strongboxes hold currency, so spend your orbs on those. Cartographer's and Ornate ones come next.",
+               "Use an Orb of Alchemy, then Exalted Orbs until the box is full. With the points here it holds up to 9 modifiers.", "Look for more Quantity and more Rarity. Together they are worth more than on two boxes.",
+               "A Vaal Orb goes last, and only if you want corrupted items.", "An Omen of Secret Compartments or a Cryptic Key lets you open a good box twice."]),
+    dict(id="exiles", title="Rogue Exiles", group="One kind of content", worth=STRANGERS, prices=["Headhunter", "Astramentis", "Kalandra's Touch", "Divine Orb"],
+         picks={**SAFE, CHOSEN: "Pick Rogue Exiles.", POWER_2: "Pick Rogue Exile.", HEART: "Pick Rogue Exiles.", VAAL: "Pick Reign of the First Queen. Forest maps have more exiles."},
+         tip="They wear real items and drop what they wear. Mostly small finds with a rare big one.", tablets=extra("Rogue Exiles"),
+         maps=["Run Forest and City maps. Both have more exiles with the points here.", "Use the price key on every unique they drop.", "More modifiers on the Waystone make their items better in cities once you have Famous Locals.", "They fight like players, so keep moving."]),
+    dict(id="bosses", title="Map bosses and Summoning Circles", group="One kind of content", worth=HUNT, prices=["Sevira's Second Signet", "Ancient Crisis Fragment", "Faded Crisis Fragment", "Weathered Crisis Fragment", "Head of the King", "Origin Spark", "Origin Cradle"],
+         picks={**SAFE, **BOSSY}, tip="Cross the Atlas fast and stop only for bosses. Their keys sell for several Divine Orbs.", tablets=[OVERSEER, *extra("Summoning Circles")[1:]],
+         maps=["Each Citadel boss drops a Crisis Fragment. Look for coloured beams in the fog, and use Precursor Towers to see further.", "Castle warlords drop one of Sevira's Signets nearly every time.",
+               "Keep An Audience with the King and a Breachstone in your inventory, or the Crux of Nothingness and the Strongholds don't show up.", "Put the Waystones with the best Waystone drop chance into Citadels and Halls. They bring more fragments.",
+               "Sell the keys. The last bosses cost more than they give on most days."]),
+    dict(id="spirits", title="Azmeri Spirits", group="One kind of content", worth=WOODS, prices=["Idol of Ralakesh", "Idol of Greust", "Bat Idol", "Primate Idol", "Idol of Sirrius", "Fox Idol"],
+         picks={**SAFE, CHOSEN: "Pick Azmeri Spirits.", POWER_1: "Pick Azmeri Spirit.", GIFT: "Pick Azmeri Spirits."}, tip="Possessed monsters drop Idols. Most are cheap, a few sell for many Divine Orbs.", tablets=extra("Azmeri Spirits"),
+         maps=["Push the spirit through a big pack first, and into a rare or the boss last. Every monster it touches makes it stronger.", "Run Grass maps when you can. They have more spirits, and more Sacred ones.",
+               "A possessed rare hits much harder, so don't fight two at once.", "An Omen of the Hunt makes the next possessed monster you kill release every spirit."]),
+    dict(id="shrines", title="Shrines", group="One kind of content", worth=GLOW, prices=[], picks={**SAFE, CHOSEN: "Pick Shrines.", POWER_1: "Pick Shrine."},
+         tip="Shrines make you stronger and faster, but they don't drop much. Good while your character is weak. Later change the picks to something that pays.", tablets=extra("Shrines"),
+         maps=["Kill the monsters around the shrine first, then take it on your way to the next pack.", "Run Water maps when you can. They have more shrines."] + CLIMB[:2]),
+]
+MAIN_DROPS = [["Sevira's Second Signet", "Castle warlords"], ["Sevira's Third Signet", "Castle warlords"], ["Sevira's First Signet", "Castle warlords"], ["Ancient Crisis Fragment", "Count Geonor in the Iron Citadel"],
+              ["Faded Crisis Fragment", "Jamanra in the Copper Citadel"], ["Weathered Crisis Fragment", "Doryani in the Stone Citadel"], ["Origin Core", "Origin Spark and Origin Cradle put together"], ["Origin Spark", "Patriarch Halls"],
+              ["Origin Cradle", "Matriarch Halls"], ["Head of the King", "The King in the Mists"], ["Fracturing Orb", "Cleansed Monsters, with Healing the Land"], ["Cryptic Key", "Strongbox monsters, with Jado's Mysterious Gifts"],
+              *([name, "Possessed monsters"] for name in ("Idol of Ralakesh", "Idol of Greust", "Bat Idol", "Primate Idol", "Idol of Sirrius", "Fox Idol", "Idol of Maxarius")),
+              *(["Essence of " + name, "Corrupted Essence monsters"] for name in ("Horror", "Hysteria", "Insanity", "Delirium")), *([name, "Sanguar Essence monsters"] for name in ("Bloodbound Essence", "Essence of the Sanguar")),
+              *(["Perfect Essence of " + name, "Essence monsters"] for name in ("Battle", "Command", "Haste", "Opulence"))]
+# which Essences an option brings: the page picks the one that sells best
+KINDS = {DOWSING: {"Body": ["the Body"], "Mind": ["the Mind"], "Enhancement": ["Enhancement"], "Abrasion": ["Abrasion"], "Flames": ["Flames", "Insulation"], "Ice": ["Ice", "Thawing"], "Electricity": ["Electricity", "Grounding"], "Ruin": ["Ruin"]},
+         PATTERNS: {"Battle": ["Battle"], "Sorcery": ["Sorcery"], "Alacrity": ["Alacrity", "Haste"], "Infinite": ["the Infinite"], "Seeking": ["Seeking"], "Opulence": ["Opulence"], "Command": ["Command"]}}
+
+
+def main_tree(atlas):
+    return with_orders(atlas, MAIN, MAIN_GOALS, FORTRESS_AT, find=good_order, title="Main atlas", opens=FORTRESS, free=ENTERED, kinds=KINDS, drops=MAIN_DROPS,
+                       note="Fastest points: each Crystalline Core of Knowledge from the Fortress quest gives 5 (right-click it), and each Arbiter kill 3. Maps with an icon give 1. Plain maps give nothing.")
+
+
 def main(genesis, atlas):
     genesis, atlas = (json.loads(Path(p).read_text("utf-8")) for p in (genesis, atlas))
     data = {"wombs": {}, "atlas": {}}
@@ -749,6 +1065,9 @@ def main(genesis, atlas):
     save("farm_delirium.json", delirium(atlas))
     save("farm_ritual.json", ritual(atlas))
     save("farm_abyss.json", abyss(atlas))
+    save("farm_expedition.json", expedition(atlas))
+    save("farm_incursion.json", temple(atlas))
+    save("farm_main.json", main_tree(atlas))
 
 
 if __name__ == "__main__":
