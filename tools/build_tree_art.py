@@ -15,10 +15,12 @@ sys.path.insert(0, str(APP))
 from app import icons, trade  # noqa: E402
 
 URL = "https://cdn.poe2db.tw/image/%s.webp"
-METHODS = ("Breach", "Delirium", "Ritual", "Abyss")
+METHODS = ("Breach", "Delirium", "Ritual", "Abyss", "Expedition", "Incursion")
+SCREEN = "Art/2DArt/UIImages/InGame/AtlasScreen/"
 TO_PNG = """$ErrorActionPreference = 'Stop'; Add-Type -AssemblyName PresentationCore,WindowsBase
 Get-ChildItem -LiteralPath '%s' -Filter *.webp | ForEach-Object {
   $in = [IO.File]::OpenRead($_.FullName); $frame = [Windows.Media.Imaging.BitmapDecoder]::Create($in, 'PreservePixelFormat', 'OnLoad').Frames[0]; $in.Close()
+  if ($frame.PixelWidth -gt 1000) { $part = 900 / $frame.PixelWidth; $frame = New-Object Windows.Media.Imaging.TransformedBitmap $frame, (New-Object Windows.Media.ScaleTransform $part, $part) }
   $png = New-Object Windows.Media.Imaging.PngBitmapEncoder
   $png.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create((New-Object Windows.Media.Imaging.FormatConvertedBitmap $frame, ([Windows.Media.PixelFormats]::Bgra32), $null, 0)))
   $out = [IO.File]::Create(($_.FullName -replace 'webp$', 'png')); $png.Save($out); $out.Close() }"""
@@ -30,7 +32,7 @@ def wanted(genesis, atlas):
     for source in (genesis, atlas):
         for p in source["passives"].values():
             subtree = p.get("atlas_subtree") or {}
-            if p.get("icon") and (source is genesis or subtree.get("id") in METHODS):
+            if p.get("icon") and (source is genesis or subtree.get("id") in METHODS or source is atlas and not subtree):
                 path = p["icon"].removesuffix(".dds")
                 found[path.split("/")[-1]] = path, 96 if p["is_notable"] or p["is_keystone"] else 48
             if subtree.get("id") in METHODS:
@@ -40,6 +42,7 @@ def wanted(genesis, atlas):
             for state in ("allocated", "unallocated"):
                 if source is atlas or kind != "keystone":
                     found["_".join(("genesis" if source is genesis else "atlas", kind, state))] = source["art"][kind + "_frame"][state], None
+    found["back_main"], found["start_main"] = (SCREEN + "AtlasPassiveBackground", None), (SCREEN + "AtlasPassiveSkillScreenStart", 600)
     return found
 
 
