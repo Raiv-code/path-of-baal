@@ -34,10 +34,10 @@ NEEDS = {"Flesh Flower": "Take it once you have killed Vruun.", "Tear Open the R
          "Sole Purpose": "Opens after you beat Xesht. Pick Versatility: double damage beats half again as many skills.", "Breeding Program": None, "Shape the Chains": "Pick Empower Rares. For more Hiveblood, pick Grow Quantity."}
 
 
-METHODS = {"breach": "Breach", "delirium": "Delirium", "ritual": "Ritual", "abyss": "Abyss"}
+METHODS = {"main": "Main atlas", "breach": "Breach", "delirium": "Delirium", "ritual": "Ritual", "abyss": "Abyss", "expedition": "Expedition", "incursion": "Vaal Temple"}
 PAGES = {"breach": (("atlas", "Breach atlas"), ("genesis", "Genesis Tree")), "delirium": (("maps", "Tablets and maps"), ("atlas", "Atlas points")),
          "ritual": (("maps", "Maps"), ("favours", "Rewards"), ("atlas", "Atlas points")),
-         "abyss": (("maps", "Maps"), ("drops", "Drops"), ("atlas", "Atlas points"))}
+         **{method: (("maps", "Maps"), ("drops", "Drops"), ("atlas", "Atlas points")) for method in ("main", "abyss", "expedition", "incursion")}}
 UNIQUES = ["Mageblood", "Headhunter", "Kalandra's Touch", "Astramentis", "Original Sin", "Alpha's Howl", "Defiance of Destiny", "Dream Fragments", "Yoke of Suffering"]
 FEARS = "I know your childhood fears..."
 EMOTIONS = ["Diluted Liquid Ire", "Diluted Liquid Guilt", "Diluted Liquid Greed", "Liquid Paranoia", "Liquid Envy", "Liquid Disgust", "Liquid Despair",
@@ -100,6 +100,14 @@ def picked(node, told):
     return next((name for name, _effect in sorted(node[5], key=lambda o: -len(o[0])) if after.startswith(name.rstrip("."))), None)
 
 
+def best_kind(kinds, price):
+    """The option whose Essences sell best, or None. Lesser ones are left out: a few sales decide their price."""
+    def worth(option):
+        return sum(price("%sEssence of %s" % (tier, name)) or 0 for name in kinds[option] for tier in ("", "Greater ", "Perfect "))
+    best = max(kinds, key=worth)
+    return best if worth(best) else None
+
+
 def details(options):
     """{option: what it does}, without what the name already says."""
     same = len({effect for _name, effect in options}) == 1
@@ -155,6 +163,8 @@ class TreeMap(tk.Canvas):
                 p.picture(art("back_" + method), pad + x, pad + y, wide, light=2.1)
             else:                                       # the Genesis Tree belongs to Breach
                 p.picture(art("back_breach"), width / 2, height / 2, 1.25 * max(width, height), light=1.3)
+            if "start" in tree:                         # the main tree grows out of a big compass
+                p.picture(art("start_" + method), *at[0], tree["start"] * scale, light=1.3)
             links = [(a in taken and b in taken, bow(at[a], at[b], bend * scale)) for (a, b), bend in zip(tree["links"], tree["bends"])]
             for on, points in sorted(links, key=lambda link: link[0]):
                 if on:
@@ -166,7 +176,8 @@ class TreeMap(tk.Canvas):
                 on = h in taken
                 name, frame, hole = self.FRAMES[kind][node[4]]
                 if not h and method:
-                    p.picture(art("start_" + method), *at[h], 120 * unit)
+                    if "start" not in tree:
+                        p.picture(art("start_" + method), *at[h], 120 * unit)
                     continue
                 p.circle(*at[h], (hole + 10) * unit, "#0b0a09")
                 if node[6]:
@@ -257,7 +268,8 @@ class FarmPanel(tk.Frame):
 
     def _most(self):
         if not self.breach:
-            return len(data(self.method)["nodes"]) - 1
+            tree = data(self.method)
+            return len(tree["nodes"]) - 1 - len(tree.get("free", ()))
         return len(self.data["atlas"]["nodes"]) - 1 if self.page == "atlas" else self.data["wombs"][self.womb]["most"]
 
     @property
@@ -614,11 +626,27 @@ class FarmPanel(tk.Frame):
         self._put(goal["tip"] + "\n", "small")
         self._put(WARNING + "\n", "warn")
 
+        kinds, free = tree.get("kinds", {}), tree.get("free", {})
+
         def pick(node):
-            return why if node[0] == FEARS else " ".join(t for t in (tree["opens"].get(node[0]), picks.get(node[0])) if t)
+            if node[0] == FEARS:
+                return why
+            best = best_kind(kinds[node[0]], self.price) if node[0] in kinds else None
+            return " ".join(t for t in (tree["opens"].get(node[0]), "Pick %s. Its Essences sell best today." % best if best else picks.get(node[0])) if t)
         self._draw(tree, order[:self.points], pick, self.method)
         self._put("Take these, in this order\n", "head")
         self._steps(tree["nodes"], order[:self.points], pick)
+        if free:
+            self._put("These cost no point\n", "head")
+            for h, node in enumerate(tree["nodes"]):
+                if node[0] in free:
+                    self.text.mark_set("free%d" % h, "end-1c")
+                    self.text.mark_gravity("free%d" % h, "left")
+                    self._marks[h] = "free%d" % h
+                    self._put("\N{BULLET}\t", "number")
+                    self._put(node[0] + "\n", "bold")
+                    self._put(node[1] + "\n", "step")
+                    self._put(free[node[0]] + "\n", "pick")
         if not take and self.method == "delirium":
             self._put("Leave this one out\n", "head")
             self._put(FEARS + "\n", "bold")
@@ -710,7 +738,7 @@ class FarmPanel(tk.Frame):
         priced = sorted(((self.price(name), name, where) for name, where in data(self.method)["drops"] if self.price(name)), reverse=True)
         self._put("What to pick up, and where it comes from.\n", "small")
         if not priced or not divine:
-            self._put("There are no prices right now. Keep every Omen, Ancient bone and Abyssal Eye you see.\n")
+            self._put("There are no prices right now. Keep what looks rare and check it with the price key.\n")
             return
         self.text.tag_configure("reward", tabs=(max(200, self.text.winfo_width() - 40), "right"))
         for title, least, most in (("Sell these right away", divine / 4, math.inf), ("Worth selling in stacks", divine / 100, divine / 4), ("Use these yourself or leave them", 0, divine / 100)):
