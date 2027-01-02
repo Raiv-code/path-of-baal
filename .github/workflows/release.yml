@@ -30,8 +30,8 @@ jobs:
           done
       - name: Pack
         run: |
-          echo "VERSION=1.3.$((GITHUB_RUN_NUMBER - 3))" >> "$GITHUB_ENV"   # build 3 was 1.3.0
-          python tools/make_zip.py PathOfBaal.zip "1.3.$((GITHUB_RUN_NUMBER - 3))" "$GITHUB_REPOSITORY"
+          echo "VERSION=1.4.$((GITHUB_RUN_NUMBER - 11))" >> "$GITHUB_ENV"   # build 11 was 1.4.0
+          python tools/make_zip.py PathOfBaal.zip "1.4.$((GITHUB_RUN_NUMBER - 11))" "$GITHUB_REPOSITORY"
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
