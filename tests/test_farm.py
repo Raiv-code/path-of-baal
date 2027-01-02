@@ -86,7 +86,8 @@ class Data(unittest.TestCase):
                 self.assertTrue(self.connected(tree, goal["ancient"]), goal["id"])
 
     def test_pictures_and_choices(self):
-        trees = [farm_panel.data("breach")["atlas"], farm_panel.data("delirium"), farm_panel.data("ritual"), farm_panel.data("abyss"), *farm_panel.data("breach")["wombs"].values()]
+        trees = [farm_panel.data("breach")["atlas"], farm_panel.data("delirium"), farm_panel.data("ritual"), farm_panel.data("abyss"), farm_panel.data("expedition"), farm_panel.data("incursion"), farm_panel.data("main"),
+                 *farm_panel.data("breach")["wombs"].values()]
         for tree in trees:
             self.assertEqual(len(tree["links"]), len(tree["bends"]))
             for node in tree["nodes"]:
@@ -162,6 +163,48 @@ class Data(unittest.TestCase):
         for ident in ("invitations", "vessel"):             # Ulaman's maps never have the bosses that drop it
             self.assertTrue(picks[ident]["Balance of Power"].startswith("Pick Amanamu"))
         self.assertTrue(picks["chests"]["Balance of Power"].startswith("Pick Ulaman"))
+
+    def complete(self, method, count):
+        """Everything that holds for every goal of a method. -> (tree, names)"""
+        tree = farm_panel.data(method)
+        names, free = [n[0] for n in tree["nodes"]], tree.get("free", {})
+        self.assertTrue(set(tree["opens"]) | set(free) | set(tree.get("kinds", {})) <= set(names))
+        self.assertTrue(all(node[1] for node in tree["nodes"][1:]))
+        for goal in tree["goals"]:
+            self.assertEqual(sorted(goal["order"]), [h for h, name in enumerate(names) if h and name not in free], goal["id"])
+            self.assertEqual(len(goal["order"]), count)
+            self.assertTrue(self.connected(tree, goal["order"]), goal["id"])
+            self.assertTrue(goal["tablets"] and goal["maps"] and goal["tip"])
+            self.assertEqual({n[0] for n in tree["nodes"] if n[5]}, set(goal["picks"]))
+            for name, told in goal["picks"].items():
+                self.assertTrue(told == "Pick any." or farm_panel.picked(next(n for n in tree["nodes"] if n[0] == name), told), (goal["id"], name, told))
+        return tree, names
+
+    def test_expedition(self):
+        tree, names = self.complete("expedition", 24)
+        first = {g["id"]: {names[h] for h in g["order"][:6]} for g in tree["goals"]}      # a boss gives 6 points at once
+        self.assertIn("Sown Seeds", first["logbooks"])
+        self.assertIn("Gaining Traction", first["chains"])
+
+    def test_temple(self):
+        tree, names = self.complete("incursion", 36)
+        for goal in tree["goals"]:                          # can't be undone, so it comes with the last points
+            self.assertGreater(goal["order"].index(names.index("Secrets of the Ancients")), 32, goal["id"])
+
+    def test_main_tree(self):
+        tree, names = self.complete("main", 75)
+        self.assertEqual(len(tree["free"]), 5)
+        for goal in tree["goals"]:
+            for place, h in enumerate(goal["order"], 1):    # nothing that the Fortress still locks by then
+                told = tree["opens"].get(names[h], "")
+                self.assertTrue(place >= (31 if "last boss" in told else 25 if "Halls" in told else 18 if "Monolith" in told else 16 if "Enigma" in told else 12 if told else 1), (goal["id"], names[h]))
+        first = {g["id"]: names[g["order"][0]] for g in tree["goals"]}
+        for ident, name in (("essences", "Edict's Aftermath"), ("strongboxes", "Treasured Caches"), ("exiles", "Fellow Outcasts"), ("bosses", "Serle's Legacy"), ("spirits", "Delwyn's Tracking"), ("shrines", "Scattered Relics")):
+            self.assertEqual(first[ident], name)
+        for point, kinds in tree["kinds"].items():
+            self.assertEqual(set(kinds), {o[0] for n in tree["nodes"] if n[0] == point for o in n[5]})
+            for name in (name for names in kinds.values() for name in names):
+                self.assertTrue(icons.item_picture("Greater Essence of " + name), name)
 
     def test_every_item_has_a_picture(self):
         for method in farm_panel.METHODS:
@@ -316,6 +359,38 @@ class Panel(unittest.TestCase):
         self.assertEqual((again.method, again.page), ("abyss", "drops"))
         again.set_page("maps")
         self.assertTrue(again.row.winfo_manager())
+
+    def test_new_methods(self):
+        for prices in ({}.get, {**PRICES, "Expedition Logbook": 20, "Architect's Orb": 600, "Origin Core": 1200}.get):
+            self.panel._priced(prices)
+            for method in ("expedition", "incursion", "main"):
+                self.panel.set_method(method)
+                for page in ("atlas", "maps"):
+                    self.panel.set_page(page)
+                    for goal in farm_panel.data(method)["goals"]:
+                        self.panel.set_goal(goal["id"])
+                        self.assertGreater(len(self.told()), 200, (method, goal["id"]))
+                        self.assertNotIn("Leave this one out", self.told())
+                self.panel.set_page("drops")
+                self.assertEqual("There are no prices right now" in self.told(), prices("Divine Orb") is None)
+        again = self.made()
+        self.assertEqual((again.method, again.page), ("main", "drops"))
+
+    def test_main_tree_page(self):
+        self.panel.set_method("main")
+        self.panel.set_page("atlas")
+        self.panel.set_goal("essences")
+        self.assertEqual(self.panel.points, 75)             # the five free ones don't count
+        text = self.told()
+        self.assertLess(text.index("These cost no point"), text.index("Mysteries of Silence"))
+        self.assertIn("Pick Opulence.", text)
+        self.panel._priced({"Divine Orb": 340, "Perfect Essence of Battle": 40, "Greater Essence of Opulence": 20, "Lesser Essence of Sorcery": 900, "Essence of Grounding": 5}.get)
+        self.assertIn("Pick Battle. Its Essences sell best today.", self.told())        # Lesser ones don't count
+        self.assertIn("Pick Electricity. Its Essences sell best today.", self.told())
+        names = [n[0] for n in self.panel.map.tree["nodes"]]
+        self.assertEqual(self.panel.map.chosen[names.index("Crystalline Patterns")], "Battle")
+        for name in ("Mysteries of Silence", "Edict's Aftermath"):
+            self.panel._go_to(names.index(name))
 
     def test_choosing_an_option(self):
         self.panel.set_method("breach")
